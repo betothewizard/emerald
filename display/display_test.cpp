@@ -1,4 +1,5 @@
 #include "defaults.hpp"
+#include "pet_sprite.hpp"
 #include "usage_json.hpp"
 
 int main() {
@@ -40,6 +41,19 @@ int main() {
   // Unsupported schema version is rejected.
   if (emerald::parse_bundle_json(R"({"version":2,"providers":{}})", 1800000600,
                                  u))
+    return 1;
+
+  // Verify shared 32x32 pet sprite poses & palette mapping.
+  const auto idle = emerald::compose_pet_sprite();
+  const auto blink = emerald::compose_pet_sprite({true, 0, false});
+  const auto glance = emerald::compose_pet_sprite({false, 1, false});
+  const auto happy = emerald::compose_pet_sprite({false, 0, true});
+  if (idle == blink || idle == glance || idle == happy)
+    return 1;
+  uint32_t rgb = 0;
+  if (emerald::pet_palette_rgb('.', rgb))
+    return 1;
+  if (!emerald::pet_palette_rgb('B', rgb) || rgb != 0x1ed494)
     return 1;
 
   return 0;

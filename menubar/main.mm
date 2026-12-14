@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 
 #include "defaults.hpp"
+#include "pet_sprite.hpp"
 #include "scene.hpp"
 #include "usage_client.h"
 #include "usage_json.hpp"
@@ -255,20 +256,11 @@ private:
   }
 };
 
-// Draws an 18x18pt (36x36px Retina) pixel-art Mầm lá icon for the macOS Menu
-// Bar.
+// Renders the shared 32x32 Mầm lá sprite at 1:1 Retina pixels (16x16pt @2x) so
+// the Menu Bar icon matches the pet inside the popover pixel-for-pixel.
 NSImage *make_menubar_icon() {
-  static constexpr const char *kArt[18] = {
-      "..................", ".......oo..oo.....", "......oLLooLLo....",
-      "......oGGoGGGo....", ".......ooGooo.....", "........oGo.......",
-      ".....ooooGoooo....", "....oMMMMMMMMMo...", "...oMMLLMMMMMMMo..",
-      "..oMMLLMMMMMMMMMo.", "..oMMGMMMMMMMMMMo.", "..oMGGoMMMMMoGGMo.",
-      "..oMGGPGGGGGPGGMo.", "..oGGGGGGGGGGGGMo.", "..oDDGGGGGGGGDDMo.",
-      "...oDDDDDDDDDDDo..", "....ooooooooooo...", "..................",
-  };
-  constexpr int grid = 18;
-  constexpr int scale = 2;
-  constexpr int px = grid * scale;
+  constexpr int px = emerald::pet_sprite_size;
+  constexpr CGFloat pt = static_cast<CGFloat>(px) / 2.0;
 
   NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
       initWithBitmapDataPlanes:nil
@@ -284,63 +276,21 @@ NSImage *make_menubar_icon() {
   uint8_t *buf = [rep bitmapData];
   std::memset(buf, 0, px * px * 4);
 
-  auto color_for = [](char ch, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    a = 255;
-    switch (ch) {
-    case 'o':
-      r = 0x0b;
-      g = 0x19;
-      b = 0x31;
-      break;
-    case 'L':
-      r = 0xd9;
-      g = 0xff;
-      b = 0x86;
-      break;
-    case 'M':
-      r = 0x49;
-      g = 0xf2;
-      b = 0xad;
-      break;
-    case 'G':
-      r = 0x10;
-      g = 0xbb;
-      b = 0x87;
-      break;
-    case 'D':
-      r = 0x08;
-      g = 0x7f;
-      b = 0x70;
-      break;
-    case 'P':
-      r = 0xff;
-      g = 0x99;
-      b = 0xa0;
-      break;
-    default:
-      r = g = b = a = 0;
-      break;
-    }
-  };
-
-  for (int y = 0; y < grid; ++y) {
-    for (int x = 0; x < grid; ++x) {
-      uint8_t r, g, b, a;
-      color_for(kArt[y][x], r, g, b, a);
-      for (int dy = 0; dy < scale; ++dy) {
-        for (int dx = 0; dx < scale; ++dx) {
-          size_t idx =
-              static_cast<size_t>((y * scale + dy) * px + (x * scale + dx)) * 4;
-          buf[idx + 0] = r;
-          buf[idx + 1] = g;
-          buf[idx + 2] = b;
-          buf[idx + 3] = a;
-        }
-      }
+  const emerald::PetGrid sprite = emerald::compose_pet_sprite();
+  for (int y = 0; y < px; ++y) {
+    for (int x = 0; x < px; ++x) {
+      uint32_t rgb = 0;
+      if (!emerald::pet_palette_rgb(sprite[y][x], rgb))
+        continue;
+      size_t idx = static_cast<size_t>(y * px + x) * 4;
+      buf[idx + 0] = static_cast<uint8_t>((rgb >> 16) & 0xFF);
+      buf[idx + 1] = static_cast<uint8_t>((rgb >> 8) & 0xFF);
+      buf[idx + 2] = static_cast<uint8_t>(rgb & 0xFF);
+      buf[idx + 3] = 255;
     }
   }
 
-  NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(grid, grid)];
+  NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(pt, pt)];
   [img addRepresentation:rep];
   [img setTemplate:NO];
   return img;

@@ -1,5 +1,6 @@
 #include "scene.hpp"
 #include "defaults.hpp"
+#include "pet_sprite.hpp"
 #include <algorithm>
 #include <cmath>
 #include <lvgl.h>
@@ -270,72 +271,38 @@ void draw_reload_button(unsigned frame) {
 
 void pet(unsigned frame) {
   const bool blink = !happy && frame % 37 == 36;
+  const int glance = !happy && frame % 48 >= 40 ? 1 : 0;
   for (int j = 0; j < patch_height; j++)
     std::copy_n(backdrop[j], patch_width, &pixels[top + j][left]);
-  constexpr unsigned ink = 0x0b1931, dark = 0x087f70, green = 0x10bb87,
-                     mint = 0x49f2ad, light = 0xabffca;
-  box(106, 154, 108, 8, 0x122239);
-  box(115, 162, 90, 4, 0x122239);
-  const int base = 159 - (happy ? 4 : (frame % 24 < 12 ? 2 : 0));
-  auto block = [&](int x, int y, int w, int h, unsigned color) {
-    box(160 + 4 * x, base + 4 * y, w * 4, h * 4, color);
-  };
-  // Half-width of each four-pixel row, from the base to the crown.
-  constexpr int w[] = {7,  11, 13, 14, 15, 15, 15, 15, 14, 14,
-                       13, 13, 12, 12, 11, 10, 9,  8,  6,  4};
-  constexpr int h = sizeof(w) / sizeof(w[0]);
-  constexpr int n = h - 1;
-  // crisp dark outline
-  for (int i = 0; i < h; i++)
-    block(-w[i] - 1, -i - 1, 2 * w[i] + 2, 3, ink);
-  for (int i = 0; i < h; i++) {
-    block(-w[i], -i, 2 * w[i], 1, dark);
-    if (i >= 2)
-      block(-w[i], -i, 2 * w[i] - 1, 1, green);
-    if (i >= 4)
-      block(-w[i] + 1, -i, 2 * w[i] - 3, 1, mint);
-    if (i >= n - 3)
-      block(-w[i], -i, 2 * w[i] - 1, 1, light);
-  }
-  block(-w[n - 3] + 2, -n + 3, 2 * w[n - 3] - 4, 1, mint);
-  block(-w[n - 4] + 2, -n + 4, 3, 1, 0xe9fff0);
-  block(-w[n - 5] + 1, -n + 5, 2, 2, 0xe9fff0);
-  // Two leaves on a short stem.
-  auto leaf = [&](int x, int y, int a, int d, unsigned c) {
-    block(x, y - n, a, d, c);
-  };
-  leaf(-1, -5, 3, 6, ink);
-  leaf(0, -4, 1, 4, dark);
-  leaf(-7, -7, 6, 4, ink);
-  leaf(-6, -6, 6, 4, ink);
-  leaf(-4, -5, 5, 4, ink);
-  leaf(-6, -6, 4, 2, 0xc4fa66);
-  leaf(-5, -5, 4, 2, 0x84dc46);
-  leaf(-3, -4, 3, 2, 0x52b844);
-  leaf(1, -7, 6, 5, ink);
-  leaf(3, -8, 6, 4, ink);
-  leaf(2, -6, 6, 3, ink);
-  leaf(2, -6, 5, 3, 0x8bdd40);
-  leaf(4, -7, 4, 2, 0xe5ff89);
-  leaf(2, -4, 3, 1, 0x50b644);
-  constexpr int y = -9;
-  for (int s : {-1, 1}) {
-    int x = s * 6;
-    // Half-lidded eyes, with a brief sideways glance.
-    block(x - 2, y - 1, 4, 1, ink);
-    if (!blink) {
-      const int glance = !happy && frame % 48 >= 40 ? 1 : 0;
-      block(x - 1 + glance, y, 2, 2, ink);
+
+  // Ground shadow proportioned to the 32x32 sprite rendered at 3x3 (96x96).
+  box(122, 154, 76, 6, 0x122239);
+  box(130, 160, 60, 4, 0x122239);
+
+  constexpr int scale = 3;
+  constexpr int ox = (width - pet_sprite_size * scale) / 2;
+  const int bob = happy ? 4 : (frame % 24 < 12 ? 2 : 0);
+  const int oy = 74 - bob;
+
+  const PetGrid sprite = compose_pet_sprite({blink, glance, happy});
+  for (int y = 0; y < pet_sprite_size; ++y) {
+    for (int x = 0; x < pet_sprite_size; ++x) {
+      uint32_t rgb = 0;
+      if (pet_palette_rgb(sprite[y][x], rgb)) {
+        box(ox + x * scale, oy + y * scale, scale, scale, rgb);
+      }
     }
-    block(s * 8 - 1, y + 2, 2, 1, happy ? 0xff8791 : 0xffab9a);
   }
-  block(-1, y + 2, 2, 1, ink);
+
   if (happy) {
-    block(1, y + 1, 1, 1, ink);
-    for (int i = 0; i < 4; i++)
-      block(13 + i, -24 + i, 7 - i * 2, 1, 0xff628c);
-    block(14, -25, 2, 1, 0xff628c);
-    block(17, -25, 2, 1, 0xff628c);
+    constexpr int hx = 204;
+    constexpr int hy = 72;
+    box(hx + 1 * scale, hy, 2 * scale, scale, 0xff628c);
+    box(hx + 4 * scale, hy, 2 * scale, scale, 0xff628c);
+    for (int i = 0; i < 4; ++i) {
+      box(hx + i * scale, hy + (i + 1) * scale, (7 - i * 2) * scale, scale,
+          0xff628c);
+    }
   }
 }
 
