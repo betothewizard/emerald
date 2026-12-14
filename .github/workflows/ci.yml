@@ -21,3 +21,32 @@ jobs:
       - run: scripts/check
       - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: SDL_VIDEODRIVER=dummy ./scripts/simulator --test
+
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: idf-cache
+        with:
+          path: |
+            ~/esp/esp-idf-v5.4.5
+            ~/.espressif
+          key: esp-idf-v5.4.5-esp32s3-${{ runner.os }}
+      - name: Install ESP-IDF v5.4.5 (esp32s3)
+        if: steps.idf-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
+          mkdir -p ~/esp
+          curl -fsSL https://github.com/espressif/esp-idf/releases/download/v5.4.5/esp-idf-v5.4.5.zip -o /tmp/esp-idf.zip
+          unzip -q /tmp/esp-idf.zip -d ~/esp
+          rm -f /tmp/esp-idf.zip
+          ~/esp/esp-idf-v5.4.5/install.sh esp32s3
+      - name: Build ESP32-S3 firmware
+        run: |
+          source ~/esp/esp-idf-v5.4.5/export.sh
+          cd firmware
+          idf.py set-target esp32s3
+          idf.py build

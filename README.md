@@ -19,10 +19,12 @@ pick a name, tap for a heart, glance at your live AI quotas.
 
 your pet, your rules. 💚
 
-**live on macOS, ESP32-S3 next.** the desktop simulator connects to a
-loopback Go companion that reads real **Codex**, **Claude**, and
-**Antigravity** 5h / 7d quotas directly from their official CLIs — no tokens
-spent, no credentials extracted. ESP32-S3 firmware is still ahead.
+**live on macOS, ESP32-S3 firmware ready to flash.** the desktop simulator
+connects to a loopback Go companion that reads real **Codex**, **Claude**,
+and **Antigravity** 5h / 7d quotas directly from their official CLIs — no
+tokens spent, no credentials extracted. the ESP-IDF firmware compiles the
+same `display/` code for the **DIYMORE ES3C28P** (`./scripts/firmware build`,
+see [firmware/README.md](firmware/README.md)).
 
 ## say hi
 
