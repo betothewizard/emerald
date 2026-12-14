@@ -1,0 +1,56 @@
+# emerald
+
+*a little pixel soul for your desk.*
+
+meet emerald, a tiny desk pet that keeps you company while you code,
+naps when you're away, and silently judges your “one last commit” at 3 am.
+
+pick a name, change the look, teach your little buddy new tricks.
+
+your pet, your rules. 💚
+
+**still cooking.** we’re designing emerald as an open-source DIY project.
+there’s no simulator or firmware to install yet.
+
+## say hi
+
+on first boot, your pet will greet you with “hi, i’m emerald!”
+keep the name or pick your own. you can rename your pet anytime in settings.
+
+## first trick
+
+you’re mid-refactor. do you have enough Codex quota left to finish?
+a glance at emerald will tell you how much you’ve used and when each
+limit resets, all without leaving your editor.
+
+we’ll start with one Codex account on macOS. here’s how the first screen
+should behave, even when the data gets weird.
+
+| what’s happening | what you’ll see |
+| --- | --- |
+| fresh reading | percentage used for each limit, local reset date and time, and last update time |
+| no usage yet | 0% used |
+| one limit is missing | a dash for that limit, with the other reading still visible |
+| connection lost | last known values marked offline, with a timestamp |
+| reset time passed without a fresh reading | “awaiting data” for that limit until a new reading arrives |
+
+your Mac will process session data locally. only usage figures, timing and
+connection status will travel to the device. prompts, session files and
+credentials stay on your Mac.
+
+## build your own
+
+1. **try the simulator on your Mac.** the 320 × 240 simulator will let you meet your
+   pet with sample data before you buy hardware or connect a Codex account.
+2. **make room on your desk.** the first hardware target is a DIYMORE ES3C28P
+   with a 2.8-inch touchscreen, USB-C power and local Wi-Fi. the first
+   milestone is the same pet and usage screen running on both displays.
+3. **teach your pet new tricks.** we’d love to see custom outfits, Claude usage
+   and a tiny victory dance when your agent finishes a task.
+
+the DIY build and any future preassembled edition should share the same
+core features. no emerald account or subscription required.
+
+## acknowledgements
+
+inspired by [ClawTicker](https://github.com/nateQQ/clawticker) by Nate.
