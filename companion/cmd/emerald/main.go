@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/betothewizard/emerald/companion/internal/antigravity"
+	"github.com/betothewizard/emerald/companion/internal/claude"
 	"github.com/betothewizard/emerald/companion/internal/codex"
 	"github.com/betothewizard/emerald/companion/internal/usage"
 )
@@ -24,6 +25,7 @@ type cliDeps struct {
 	stdout            io.Writer
 	stderr            io.Writer
 	codexReader       usageReader
+	claudeReader      usageReader
 	antigravityReader usageReader
 	now               func() time.Time
 	loc               *time.Location
@@ -36,6 +38,7 @@ func main() {
 		codexReader: codex.Client{
 			ClientVersion: buildVersion(),
 		},
+		claudeReader:      claude.Client{},
 		antigravityReader: antigravity.Client{},
 		now:               time.Now,
 		loc:               time.Local,
@@ -126,14 +129,17 @@ func runUsage(args []string, deps cliDeps) int {
 	case "codex":
 		canonical = "codex"
 		reader = deps.codexReader
+	case "claude":
+		canonical = "claude"
+		reader = deps.claudeReader
 	case "antigravity", "agy":
 		canonical = "antigravity"
 		reader = deps.antigravityReader
 	default:
 		if provider == "" {
-			fmt.Fprintln(deps.stderr, "missing provider (supported: codex, antigravity)")
+			fmt.Fprintln(deps.stderr, "missing provider (supported: codex, claude, antigravity)")
 		} else {
-			fmt.Fprintf(deps.stderr, "unsupported provider %q (supported: codex, antigravity)\n", provider)
+			fmt.Fprintf(deps.stderr, "unsupported provider %q (supported: codex, claude, antigravity)\n", provider)
 		}
 		printUsageHelp(deps.stderr)
 		return 2
@@ -177,6 +183,12 @@ func formatProviderError(provider string, err error) string {
 		return "codex: CLI not found in PATH"
 	case errors.Is(err, codex.ErrNotSignedIn):
 		return "codex: not signed in (run `codex login` first)"
+	case errors.Is(err, claude.ErrNotInstalled):
+		return "claude: CLI not found in PATH"
+	case errors.Is(err, claude.ErrNotSignedIn):
+		return "claude: not signed in (run `claude auth login` first)"
+	case errors.Is(err, claude.ErrUnsupportedAccount):
+		return "claude: subscription rate limits unavailable for this account"
 	case errors.Is(err, antigravity.ErrNotInstalled):
 		return "antigravity: agy CLI not found in PATH"
 	case errors.Is(err, antigravity.ErrNotSignedIn):
@@ -191,9 +203,9 @@ func formatProviderError(provider string, err error) string {
 func printRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  emerald --version")
-	fmt.Fprintln(w, "  emerald usage <codex|antigravity> [--json] [--timeout 15s]")
+	fmt.Fprintln(w, "  emerald usage <codex|claude|antigravity> [--json] [--timeout 15s]")
 }
 
 func printUsageHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: emerald usage <codex|antigravity> [--json] [--timeout 15s]")
+	fmt.Fprintln(w, "Usage: emerald usage <codex|claude|antigravity> [--json] [--timeout 15s]")
 }
