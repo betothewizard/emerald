@@ -1,42 +1,46 @@
 # how emerald works
 
-**Proposal for the first prototype.** The pet lives on the display. The Mac
-teaches it one trick, reading Codex usage. If the Mac sleeps or Codex signs
-out, you can still wake the pet, tap it and change its name.
+The pet lives on the display. The Mac companion teaches it to read live AI
+quotas from **Codex**, **Claude**, and **Antigravity**. If the Mac sleeps or a
+provider signs out, you can still wake the pet, tap it, watch the sky shift,
+and change its name.
 
 ## one pet, two displays
 
 ```text
-sample file ───────────────────────────► Mac simulator ──► shared UI
-                                              ▲
-Codex app-server ──stdio──► Go companion ──loopback
-                                 └─────Wi-Fi──► ESP32-S3 ─► shared UI
+Codex app-server (stdio) ────┐
+Claude CLI control (stdio) ──┼──► Go companion (127.0.0.1:8787) ──► Mac simulator ──► shared UI
+Antigravity (`agy usage`) ───┘             │                                           (display/)
+                                           └────────── Wi-Fi (planned) ──► ESP32-S3 ──► shared UI
 ```
 
 | Part | Responsibility | Why |
 | --- | --- | --- |
-| Mac companion | Go, standard library, one process per user | JSON, subprocesses and HTTP fit the standard library. A single binary keeps setup small. |
-| Shared screen | C++ with LVGL 9, built with CMake | Both targets compile the same layout, animations, touch actions and offline rules. |
-| Mac simulator | SDL window and mouse input | Try the actual screen with a sample file before installing Codex or buying a board. |
-| Device | ESP-IDF for the DIYMORE ES3C28P | Keep display, touch, Wi-Fi and flash storage behind board-specific code. |
+| Mac companion (`companion/`) | Go, standard library only, zero external deps | Subprocesses, JSON, concurrency, and HTTP fit the standard library cleanly in a single binary. |
+| Shared screen (`display/`) | Portable C++17 with LVGL 9, built with CMake | Both desktop simulator and ESP32-S3 compile the same layout, pixel art, dynamic time-of-day sky, touch actions, and offline rules. |
+| Mac simulator (`simulator/`) | SDL2 window, local clock, POSIX loopback HTTP thread | Live desktop preview and headless CI verification without hardware. |
+| Device (planned) | ESP-IDF for the DIYMORE ES3C28P | Keeps display driver, touch, Wi-Fi, NTP clock, and NVS storage behind board-specific code. |
 
-The shared screen accepts a clock, a saved name, input events and usage
-snapshots. It starts as `emerald`. Save renames in a local file on macOS
-and in NVS on the board. Each display owns its name. No sync is needed.
+The shared screen accepts a local clock (`set_local_minutes`), a saved name
+(`show_name`), touch input (`tap` → `Action::Pet` / `Action::Reload`), and
+usage snapshots (`update_usage`). It starts as `emerald`. Renames save locally
+on macOS and in NVS on the board; no sync is needed.
 
-## getting a reading
+## reading providers safely
 
-The companion starts the user's [Codex app-server](https://developers.openai.com/codex/app-server/)
-over stdio, completes initialization and requests `account/rateLimits/read`.
-Prefer the `codex` entry in `rateLimitsByLimitId`. Fall back to `rateLimits`
-only for a compatible Codex reading. Never substitute another product's quota.
+Emerald **never** extracts consumer OAuth tokens from Keychain or sends
+synthetic prompts to undocumented HTTP endpoints. Every provider delegates
+authentication to its own official local CLI with zero inference tokens spent:
 
-Start with one refresh per minute while a display is active. Share the last
-successful reading in memory across clients. Back off on failure. A successful
-HTTP poll alone must never advance the reading timestamp.
+| Provider | Official mechanism | Notes |
+| --- | --- | --- |
+| **Codex** (`internal/codex`) | `codex app-server` JSON-RPC over stdio (`initialize` → `account/read` → `account/rateLimits/read`) | Prefers `rateLimitsByLimitId["codex"]`; falls back to `rateLimits` only when compatible (`limitId` empty or `"codex"`). Never substitutes another product’s quota. |
+| **Claude** (`internal/claude`) | `claude --print --input-format stream-json --output-format stream-json` control request (`initialize` → `get_usage` with `skipBehaviors: true`) | Runs with `--no-session-persistence`, `--strict-mcp-config`, `--tools ""`, and `disableAllHooks: true`; no user prompt is submitted. Extracts `five_hour` and `seven_day`. |
+| **Antigravity** (`internal/antigravity`) | `agy usage --json` (`agy >= 1.5.22`) | Maps `Gemini Models` 5h/weekly to `primary`/`secondary` and preserves separate pools (e.g. `Claude/GPT`) in optional `extra`. Converts `remaining_fraction` to `usedPercent` and hides Unix-epoch resets. |
 
-Build a fresh response from an allowlist. This synthetic example shows a
-real zero, a missing window and an unknown reset time.
+Each provider response is filtered through a strict allowlist (`internal/usage`)
+before leaving the process. Raw payloads, `accountId`, emails, org UUIDs,
+conversation IDs, and upsell text are discarded and never serialized or logged.
 
 ```json
 {
@@ -49,38 +53,51 @@ real zero, a missing window and an unknown reset time.
 ```
 
 - Times are Unix seconds. Format reset dates in local time. Hide unknown
-  durations and reset times. Never infer a five-hour or weekly window.
-- A missing window renders as a dash. Preserve zero. Reject invalid percentages
-  and unsupported versions. Never send raw provider responses or log credentials.
-- On a provider failure, mark the source `unavailable`. Keep the last reading
-  and timestamp, or use nulls if none exists. Show offline on transport loss.
-- Once a known reset passes, hide that percentage until a reading observed
-  at or after the reset arrives. This takes precedence over cached values.
-  The board needs a valid clock before making that decision.
+  durations and reset times; never infer a 5-hour or 7-day window.
+- Missing windows render as `-`. Real `0%` is preserved. Invalid percentages
+  and unsupported schema versions are rejected.
+- On a provider failure, mark `source: "unavailable"`, preserve the last known
+  reading and `observedAt` (or `null`s if none exists), and back off
+  exponentially. Show `OFFLINE` on transport loss.
+- Once a known `resetsAt` passes without a reading observed at or after the
+  reset, hide the stale percentage (`...` / awaiting data).
 
-## connecting safely
+## companion HTTP API & reload flow
 
-Sample mode reads a file directly. Live mode starts with a loopback-only
-`GET /v1/usage` on the Mac. The simulator and board poll the same read-only
-resource. The pet renders independently of network requests.
+`emerald serve` binds strictly to loopback (`127.0.0.1:8787` by default;
+non-loopback bind addresses are rejected).
 
-LAN access is opt-in. Before enabling it, pair the board over USB, pin the
-Mac's TLS certificate and provision a random device token. Require both TLS
-and a valid token for LAN reads. Allow revocation on the Mac and erase pairing
-data on factory reset. Keep the Codex process on stdio. Only the filtered
-usage response crosses Wi-Fi. Pairing and clock setup need a hardware trial.
+- `GET /v1/health` — liveness check (`{"status":"ok"}`).
+- `GET /v1/usage` — returns the cached allowlisted bundle across all providers
+  from memory without spawning provider CLIs or advancing `observedAt`.
+- `POST /v1/refresh` — triggered by the on-screen touch Reload button (`↻`) or
+  the `R` key; refreshes all providers in parallel and coalesces concurrent
+  requests (singleflight) so rapid taps never spawn duplicate subprocesses.
 
-## how we'll test it
+Background refreshes run every 60 seconds (`--refresh 60s`). Displays poll
+`GET /v1/usage` from a background thread (or FreeRTOS task on ESP32-S3) so
+rendering and pet interactions stay responsive even while reloading or offline.
 
-1. Run the simulator from a fixture with networking disabled. Rename the pet,
-   restart, and check the saved name. Advance a fake clock across a reset.
-2. Feed the same fixtures through the Go encoder and the C++ reader. Cover
-   missing data, zero, both windows, provider failure and reconnect. Check
-   that an injected account ID never appears in the output.
-3. Compare a live reading with Codex on the same Mac. Stop the companion
-   and verify that the pet still responds while the screen shows offline.
-4. On the board, repeat the touch and reset checks, reject an unpaired client
-   and a changed certificate, then reconnect after Mac sleep.
+### planned LAN mode (ESP32-S3)
 
-The first implementation can stop after step 1. A desktop settings app,
-additional providers and a plugin API can wait for a working pet.
+LAN access will remain opt-in. Before enabling it, pair the board over USB,
+pin the Mac’s TLS certificate, and provision a random device token. Require
+both TLS and a valid token for LAN reads, allow revocation on the Mac, and
+erase pairing data on factory reset. Only allowlisted usage JSON crosses Wi-Fi.
+
+## verification
+
+1. **Host checks (`./scripts/check`)**: `gofmt`, `go vet`, `go test -race ./...`
+   across all companion packages (allowlist invariants, secret-stripping tests,
+   stdio subprocess helpers, server caching/coalescing/backoff, loopback guard),
+   `clang-format`, and C++ `display_defaults`.
+2. **Headless simulator (`SDL_VIDEODRIVER=dummy ./scripts/simulator --test`)**:
+   verifies idle animation, pet tap reaction, touch Reload button hit-testing,
+   live JSON bundle parsing (real zero, missing window, passed reset, invalid
+   version rejection), dynamic time-of-day sky transitions, and pet name
+   validation without networking.
+3. **Live macOS smoke check**: run `./scripts/simulator` against the real local
+   `codex`, `claude`, and `agy` CLIs, verify `LIVE` readings, trigger `↻` / `R`
+   reload, and cycle `T` across Dawn, Day, Sunset, and Night.
+4. **Hardware checks (planned)**: repeat touch, reload, dynamic sky (with NTP),
+   offline recovery, and TLS/token rejection on the DIYMORE ES3C28P.

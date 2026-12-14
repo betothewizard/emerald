@@ -12,6 +12,9 @@ uint32_t tapped = 0;
 uint32_t reload_pressed_at = 0;
 bool happy = false;
 bool reload_flash = false;
+bool mounted = false;
+int sky_minutes = 18 * 60 + 15; // Sunset default when host has no clock.
+unsigned last_frame = 0;
 DashboardUsage current_usage;
 
 struct MeterSlot {
@@ -51,32 +54,158 @@ unsigned mix(unsigned a, unsigned b, float t) {
   return c;
 }
 
+struct SkyPalette {
+  unsigned sky_top;
+  unsigned sky_horizon;
+  unsigned glow_color;
+  unsigned orb_color;
+  unsigned far_hill;
+  unsigned near_hill;
+  unsigned ground;
+  unsigned vignette;
+  float orb_x;
+  float orb_y;
+  float glow_strength;
+  float orb_strength;
+  float star_alpha;
+  float cloud_alpha;
+  float moon_crescent;
+};
+
+constexpr SkyPalette kNight = {
+    0x0d1028, 0x222952, 0x566da8, 0xd8e5ff, 0x1b2040,
+    0x131730, 0x0c1024, 0x090b1d, 246.f,    76.f,
+    0.48f,    0.85f,    1.00f,    0.00f,    1.00f,
+};
+
+constexpr SkyPalette kDawn = {
+    0x2c386b, 0xdd8d8f, 0xffb388, 0xffe6b0, 0x524976,
+    0x37365b, 0x202340, 0x241f42, 244.f,    90.f,
+    0.78f,    0.75f,    0.25f,    0.00f,    0.00f,
+};
+
+constexpr SkyPalette kDay = {
+    0x2f588a, 0x86aec8, 0xd9eaec, 0xfff3c8, 0x517196,
+    0x395375, 0x233652, 0x26466d, 248.f,    60.f,
+    0.58f,    0.78f,    0.00f,    0.80f,    0.00f,
+};
+
+constexpr SkyPalette kSunset = {
+    0x211e40, 0xa86f93, 0xffad80, 0xffdfa4, 0x49416c,
+    0x323254, 0x1b203d, 0x211b3a, 247.f,    83.f,
+    0.78f,    0.70f,    0.85f,    0.00f,    0.00f,
+};
+
+float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+
+SkyPalette blend_palette(const SkyPalette &a, const SkyPalette &b, float t) {
+  t = std::clamp(t, 0.f, 1.f);
+  float s = t * t * (3.f - 2.f * t);
+  return {
+      mix(a.sky_top, b.sky_top, s),
+      mix(a.sky_horizon, b.sky_horizon, s),
+      mix(a.glow_color, b.glow_color, s),
+      mix(a.orb_color, b.orb_color, s),
+      mix(a.far_hill, b.far_hill, s),
+      mix(a.near_hill, b.near_hill, s),
+      mix(a.ground, b.ground, s),
+      mix(a.vignette, b.vignette, s),
+      lerpf(a.orb_x, b.orb_x, s),
+      lerpf(a.orb_y, b.orb_y, s),
+      lerpf(a.glow_strength, b.glow_strength, s),
+      lerpf(a.orb_strength, b.orb_strength, s),
+      lerpf(a.star_alpha, b.star_alpha, s),
+      lerpf(a.cloud_alpha, b.cloud_alpha, s),
+      lerpf(a.moon_crescent, b.moon_crescent, s),
+  };
+}
+
+SkyPalette palette_for_minutes(int minutes) {
+  int m = ((minutes % 1440) + 1440) % 1440;
+  struct Keyframe {
+    int minute;
+    const SkyPalette *palette;
+  };
+  constexpr Keyframe frames[] = {
+      {0, &kNight}, {270, &kNight},   {375, &kDawn},   {570, &kDay},
+      {960, &kDay}, {1095, &kSunset}, {1290, &kNight}, {1440, &kNight},
+  };
+  for (size_t i = 0; i + 1 < sizeof(frames) / sizeof(frames[0]); ++i) {
+    if (m <= frames[i + 1].minute) {
+      float span = float(frames[i + 1].minute - frames[i].minute);
+      float t = span > 0.f ? float(m - frames[i].minute) / span : 0.f;
+      return blend_palette(*frames[i].palette, *frames[i + 1].palette, t);
+    }
+  }
+  return kNight;
+}
+
+void blend_box(int x, int y, int w, int h, unsigned rgb, float alpha) {
+  alpha = std::clamp(alpha, 0.f, 1.f);
+  if (w <= 0 || h <= 0 || alpha <= 0.02f)
+    return;
+  for (int j = std::max(y, 0); j < std::min(dashboard_y, y + h); ++j) {
+    for (int i = std::max(x, 0); i < std::min(width, x + w); ++i) {
+      lv_color_t cur = lv_color_make(
+          static_cast<uint8_t>(((pixels[j][i] >> 11) & 31) * 255 / 31),
+          static_cast<uint8_t>(((pixels[j][i] >> 5) & 63) * 255 / 63),
+          static_cast<uint8_t>((pixels[j][i] & 31) * 255 / 31));
+      unsigned base = (static_cast<unsigned>(cur.red) << 16) |
+                      (static_cast<unsigned>(cur.green) << 8) |
+                      static_cast<unsigned>(cur.blue);
+      pixels[j][i] = lv_color_to_u16(lv_color_hex(mix(base, rgb, alpha)));
+    }
+  }
+}
+
+void draw_cloud(int x, int y, int w, unsigned color, float alpha) {
+  blend_box(x, y, w, 6, color, alpha);
+  blend_box(x + 4, y - 4, w - 10, 4, color, alpha * 0.9f);
+  blend_box(x + 10, y - 6, w - 22, 2, color, alpha * 0.75f);
+}
+
 void landscape() {
+  const SkyPalette p = palette_for_minutes(sky_minutes);
+  const float glow_cx = p.orb_x - 24.f;
+  const float glow_cy = p.orb_y + 21.f;
   for (int x = 0; x < width; x++) {
     float u = (x - 160) / 160.f;
     float far = 95 + 16 * std::cos(x * .036f) + 6 * std::sin(x * .1f);
     float near = 121 - 19 * u * u - 9 * std::sin(x * .056f);
     float ground = 139 - 5 * std::cos(x * .05f);
     for (int y = 0; y < dashboard_y; y++) {
-      unsigned c = mix(0x211e40, 0xa86f93, (y + 6) / 132.f);
-      float dx = (x - 223) / 108.f, dy = (y - 104) / 40.f;
-      c = mix(c, 0xffad80, 0.78f * std::exp(-dx * dx - dy * dy));
-      c = mix(c, 0xffdfa4,
-              0.70f * std::clamp((22.f - std::hypot(x - 247.f, y - 83.f)) / 5.f,
-                                 0.f, 1.f));
-      c = mix(c, 0x49416c, (y - far) / 12);
-      c = mix(c, 0x323254, (y - near) / 9);
-      c = mix(c, 0x1b203d, (y - ground) / 17);
-      c = mix(c, 0x211b3a, u * u * 0.42f);
+      unsigned c = mix(p.sky_top, p.sky_horizon, (y + 6) / 132.f);
+      float dx = (x - glow_cx) / 108.f, dy = (y - glow_cy) / 40.f;
+      c = mix(c, p.glow_color, p.glow_strength * std::exp(-dx * dx - dy * dy));
+      float orb = std::clamp(
+          (22.f - std::hypot(x - p.orb_x, y - p.orb_y)) / 5.f, 0.f, 1.f);
+      if (p.moon_crescent > 0.01f && orb > 0.f) {
+        float cut = std::clamp(
+            (18.f - std::hypot(x - (p.orb_x + 8.f), y - (p.orb_y - 4.f))) / 4.f,
+            0.f, 1.f);
+        orb *= (1.f - cut * p.moon_crescent);
+      }
+      c = mix(c, p.orb_color, p.orb_strength * orb);
+      c = mix(c, p.far_hill, (y - far) / 12);
+      c = mix(c, p.near_hill, (y - near) / 9);
+      c = mix(c, p.ground, (y - ground) / 17);
+      c = mix(c, p.vignette, u * u * 0.42f);
       pixels[y][x] = lv_color_to_u16(lv_color_hex(c));
     }
   }
-  for (int i = 0; i < 11; i++)
-    box(23 + (i * 73) % 276, 32 + i * i * 3 % 58, 2, 2, 0xb9a3c0);
-  for (int x : {78, 251, 275, 52}) {
-    int y = (x * 7) % 89 + 48;
-    box(x, y - 3, 2, 8, 0xf7d5a4);
-    box(x - 2, y, 6, 2, 0xf7d5a4);
+  if (p.cloud_alpha > 0.02f) {
+    draw_cloud(28, 56, 46, 0xc7dfee, p.cloud_alpha * 0.55f);
+    draw_cloud(220, 82, 48, 0xc7dfee, p.cloud_alpha * 0.45f);
+  }
+  if (p.star_alpha > 0.02f) {
+    for (int i = 0; i < 11; i++)
+      blend_box(23 + (i * 73) % 276, 32 + i * i * 3 % 58, 2, 2, 0xcbd0e8,
+                p.star_alpha * 0.85f);
+    for (int x : {78, 251, 275, 52}) {
+      int y = (x * 7) % 89 + 48;
+      blend_box(x, y - 3, 2, 8, 0xf7e3b5, p.star_alpha);
+      blend_box(x - 2, y, 6, 2, 0xf7e3b5, p.star_alpha);
+    }
   }
   for (int j = 0; j < patch_height; j++)
     std::copy_n(&pixels[top + j][left], patch_width, backdrop[j]);
@@ -277,6 +406,19 @@ void show_name(const std::string &name) {
   lv_label_set_text(title, name.c_str());
 }
 
+void set_local_minutes(int minutes_since_midnight) {
+  int normalized = ((minutes_since_midnight % 1440) + 1440) % 1440;
+  if (normalized == sky_minutes)
+    return;
+  sky_minutes = normalized;
+  if (!mounted)
+    return;
+  landscape();
+  pet(last_frame);
+  draw_reload_button(last_frame);
+  lv_obj_invalidate(canvas);
+}
+
 void update_usage(const DashboardUsage &usage) {
   current_usage = usage;
   apply_badge(usage);
@@ -314,6 +456,7 @@ void tick(uint32_t ms) {
     reload_flash = false;
 
   const unsigned frame = ms / 125;
+  last_frame = frame;
   pet(frame);
   draw_reload_button(frame);
   lv_obj_invalidate(canvas);
@@ -334,6 +477,7 @@ void mount(const DashboardUsage &initial) {
   init_usage_row(1, "Claude", 0xffbb86);
   init_usage_row(2, "Antigravity", 0xbba8ff);
 
+  mounted = true;
   update_usage(initial);
   tick(0);
 }
