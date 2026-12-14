@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/bin:$PATH"
+cmake -S . -B build/sim -DEMERALD_SIMULATOR=ON -DBUILD_TESTING=ON
+cmake --build build/sim --parallel 6
+exec build/sim/simulator/emerald-sim "$@"

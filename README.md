@@ -9,8 +9,10 @@ pick a name, change the look, teach your little buddy new tricks.
 
 your pet, your rules. 💚
 
-**still cooking.** we’re designing emerald as an open-source DIY project.
-there’s no simulator or firmware to install yet.
+**still cooking.** meet emerald in the desktop simulator. the numbers marked
+DEMO are sample percentages used. Codex and Claude show 5h and 7d windows.
+Antigravity shows illustrative Pro and Flash meters. live integrations and
+ESP32 firmware are still ahead.
 
 ## say hi
 
@@ -40,7 +42,7 @@ credentials stay on your Mac.
 
 ## build your own
 
-1. **try the simulator on your Mac.** the 320 × 240 simulator will let you meet your
+1. **try the simulator on your Mac.** the 320 × 240 simulator lets you meet your
    pet with sample data before you buy hardware or connect a Codex account.
 2. **make room on your desk.** the first hardware target is a DIYMORE ES3C28P
    with a 2.8-inch touchscreen, USB-C power and local Wi-Fi. the first
@@ -67,7 +69,24 @@ git config --local core.hooksPath .githooks
 ```
 
 this builds the companion CLI and checks the shared display defaults.
-try `./build/emerald --version`. the simulator and board build are still ahead.
+try `./build/emerald --version`.
+
+### meet emerald on your Mac
+
+after the setup above, install SDL2 and start the simulator.
+
+```sh
+brew install sdl2
+./scripts/simulator
+```
+
+the first build downloads LVGL 9.2.2. after that, the demo runs offline.
+click the pet for a heart. press **1**, **2** or **3** to change the zoom.
+press **N**, type a new name (up to 16 ASCII letters, digits, spaces,
+hyphens or underscores) and press **Return** to save locally.
+**Esc** cancels an edit or closes the window.
+
+for a headless smoke test, use `SDL_VIDEODRIVER=dummy ./scripts/simulator --test`.
 
 ## acknowledgements
 
