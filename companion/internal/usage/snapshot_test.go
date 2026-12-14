@@ -167,3 +167,53 @@ func TestFormatTextHandlesZeroMissingAndPassedReset(t *testing.T) {
 		t.Fatalf("expected missing secondary to render as dash, got:\n%s", outMissing)
 	}
 }
+
+func TestExtraWindowsValidateEncodeAndFormat(t *testing.T) {
+	s := Snapshot{
+		Version:    SchemaVersion,
+		ObservedAt: int64Ptr(1800000000),
+		Source:     SourceOK,
+		Primary:    &Window{UsedPercent: 1, WindowDurationMins: intPtr(300)},
+		Secondary:  &Window{UsedPercent: 30.2, WindowDurationMins: intPtr(10080)},
+		Extra: []NamedWindow{
+			{
+				ID:                 "3p-5h",
+				Label:              "Claude/GPT",
+				UsedPercent:        0,
+				WindowDurationMins: intPtr(300),
+			},
+			{
+				ID:                 "3p-weekly",
+				Label:              "Claude/GPT",
+				UsedPercent:        81.4,
+				WindowDurationMins: intPtr(10080),
+				ResetsAt:           int64Ptr(1800500000),
+			},
+		},
+	}
+
+	raw, err := Encode(s)
+	if err != nil {
+		t.Fatalf("Encode with extra windows failed: %v", err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode with extra windows failed: %v", err)
+	}
+	if len(decoded.Extra) != 2 || decoded.Extra[0].UsedPercent != 0 || decoded.Extra[1].UsedPercent != 81.4 {
+		t.Fatalf("unexpected decoded extra windows: %+v", decoded.Extra)
+	}
+
+	out := FormatText("antigravity", decoded, time.Unix(1800000100, 0).UTC(), time.UTC)
+	for _, want := range []string{"Claude/GPT (5h):", "0% used", "Claude/GPT (7d):", "81.4% used"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+
+	bad := s
+	bad.Extra = []NamedWindow{{ID: "", Label: "x", UsedPercent: 10}}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected error for extra window missing id")
+	}
+}
