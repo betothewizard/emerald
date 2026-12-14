@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "LaunchAgent setup is only supported on macOS." >&2
+  exit 1
+fi
+
+cd "$(dirname "$0")/.."
+
+lan_mode=false
+dry_run=false
+port="8787"
+label="foundation.wizards.emerald"
+install_bin="${HOME}/.local/bin/emerald"
+token_file="${HOME}/.config/emerald/device.token"
+plist_dir="${HOME}/Library/LaunchAgents"
+plist_path="${plist_dir}/${label}.plist"
+log_dir="${HOME}/Library/Logs"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --lan)
+      lan_mode=true
+      shift
+      ;;
+    --port)
+      if [[ $# -lt 2 ]]; then
+        echo "--port requires a value" >&2
+        exit 2
+      fi
+      port="$2"
+      shift 2
+      ;;
+    --dry-run)
+      dry_run=true
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: ./scripts/install-launchagent [--lan] [--port 8787] [--dry-run]
+
+Builds the Go companion, installs it to ~/.local/bin/emerald, and registers a
+macOS LaunchAgent (foundation.wizards.emerald) so emerald starts automatically
+at login.
+
+Options:
+  --lan      Enable opt-in LAN mode with Bearer token auth for ESP32-S3 over Wi-Fi.
+             Creates ~/.config/emerald/device.token (0600) if missing.
+  --port     Port to listen on (default: 8787).
+  --dry-run  Print the generated plist XML without installing or loading it.
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if ! [[ "$port" =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
+  echo "Invalid port: $port" >&2
+  exit 2
+fi
+
+# Capture provider CLI directories because macOS LaunchAgents start with a bare PATH.
+path_entries=()
+add_path_dir() {
+  local dir="$1"
+  [[ -n "$dir" ]] || return 0
+  local existing
+  for existing in "${path_entries[@]+"${path_entries[@]}"}"; do
+    [[ "$existing" == "$dir" ]] && return 0
+  done
+  path_entries+=("$dir")
+}
+
+for cli in codex claude agy; do
+  if resolved="$(command -v "$cli" 2>/dev/null || true)"; then
+    if [[ -n "$resolved" ]]; then
+      add_path_dir "$(dirname "$resolved")"
+    fi
+  fi
+done
+add_path_dir "${HOME}/.local/bin"
+add_path_dir "/opt/homebrew/bin"
+add_path_dir "/usr/local/bin"
+add_path_dir "/usr/bin"
+add_path_dir "/bin"
+
+agent_path="$(IFS=:; echo "${path_entries[*]}")"
+
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  printf '%s' "$s"
+}
+
+args_xml="    <string>$(xml_escape "$install_bin")</string>
+    <string>serve</string>"
+if [[ "$lan_mode" == true ]]; then
+  args_xml+="
+    <string>--lan</string>
+    <string>--addr</string>
+    <string>:$(xml_escape "$port")</string>
+    <string>--token-file</string>
+    <string>$(xml_escape "$token_file")</string>"
+else
+  args_xml+="
+    <string>--addr</string>
+    <string>127.0.0.1:$(xml_escape "$port")</string>"
+fi
+
+plist_content="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+  <key>Label</key>
+  <string>$(xml_escape "$label")</string>
+  <key>ProgramArguments</key>
+  <array>
+${args_xml}
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$(xml_escape "$agent_path")</string>
+    <key>HOME</key>
+    <string>$(xml_escape "$HOME")</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$(xml_escape "${log_dir}/emerald-companion.log")</string>
+  <key>StandardErrorPath</key>
+  <string>$(xml_escape "${log_dir}/emerald-companion.err.log")</string>
+</dict>
+</plist>"
+
+if [[ "$dry_run" == true ]]; then
+  printf '%s\n' "$plist_content"
+  exit 0
+fi
+
+mkdir -p "$(dirname "$install_bin")" "$plist_dir" "$log_dir"
+(cd companion && go build -o "${install_bin}.new" ./cmd/emerald)
+chmod +x "${install_bin}.new"
+mv -f "${install_bin}.new" "$install_bin"
+
+if [[ "$lan_mode" == true && ! -f "$token_file" ]]; then
+  echo "Generating LAN device token at ${token_file} (0600)..."
+  "$install_bin" token init --file "$token_file" >/dev/null
+fi
+
+printf '%s\n' "$plist_content" > "$plist_path"
+plutil -lint "$plist_path" >/dev/null
+
+uid="$(id -u)"
+launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+launchctl bootstrap "gui/${uid}" "$plist_path"
+
+for _ in $(seq 1 20); do
+  if curl -fsS --max-time 1 "http://127.0.0.1:${port}/v1/health" >/dev/null 2>&1; then
+    echo "emerald LaunchAgent installed and healthy on port ${port}."
+    if [[ "$lan_mode" == true ]]; then
+      echo "LAN mode enabled (Bearer auth). Token file: ${token_file}"
+    else
+      echo "Loopback-only mode enabled (127.0.0.1:${port}). Pass --lan for ESP32 Wi-Fi access."
+    fi
+    exit 0
+  fi
+  sleep 0.2
+done
+
+echo "LaunchAgent loaded, but health check did not respond yet. Check ${log_dir}/emerald-companion.err.log" >&2
+exit 1

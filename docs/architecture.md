@@ -78,12 +78,23 @@ Background refreshes run every 60 seconds (`--refresh 60s`). Displays poll
 `GET /v1/usage` from a background thread (or FreeRTOS task on ESP32-S3) so
 rendering and pet interactions stay responsive even while reloading or offline.
 
-### planned LAN mode (ESP32-S3)
+### opt-in LAN mode & macOS LaunchAgent
 
-LAN access will remain opt-in. Before enabling it, pair the board over USB,
-pin the Mac’s TLS certificate, and provision a random device token. Require
-both TLS and a valid token for LAN reads, allow revocation on the Mac, and
-erase pairing data on factory reset. Only allowlisted usage JSON crosses Wi-Fi.
+LAN access is opt-in (`emerald serve --lan`):
+
+- Generate a 256-bit random device token (`emerald token init`, saved to
+  `~/.config/emerald/device.token` with `0600` permissions). Rotate anytime
+  with `emerald token rotate` to revoke paired devices.
+- Non-loopback requests to `/v1/usage` and `/v1/refresh` must supply
+  `Authorization: Bearer <token>`, verified in constant time
+  (`crypto/subtle.ConstantTimeCompare`). Loopback (`127.0.0.1` / `::1`)
+  requests from the local simulator continue working without friction (or pass
+  `--require-auth-loopback` to enforce auth everywhere).
+- Optional HTTPS is supported via `--tls-cert` and `--tls-key` (TLS 1.2+).
+- `./scripts/install-launchagent [--lan]` installs the companion to
+  `~/.local/bin/emerald` and registers a macOS LaunchAgent (`RunAtLoad`,
+  `KeepAlive`) capturing the user’s `codex`, `claude`, and `agy` CLI paths.
+- Only allowlisted usage JSON crosses Wi-Fi.
 
 ## verification
 

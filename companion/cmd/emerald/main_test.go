@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +307,55 @@ func TestRunServeRejectsNonLoopbackAddr(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "loopback") {
 		t.Fatalf("expected loopback error on stderr, got %q", errBuf.String())
+	}
+}
+
+func TestRunServeLANRequiresValidTokenAndTLSFlagsPair(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.token")
+
+	var out, errBuf bytes.Buffer
+	deps := cliDeps{stdout: &out, stderr: &errBuf, now: time.Now, loc: time.UTC}
+	if code := run([]string{"serve", "--lan", "--token-file", missing}, deps); code != 2 {
+		t.Fatalf("lan missing token exit = %d, want 2", code)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"serve", "--tls-cert", "only-cert.pem"}, deps); code != 2 {
+		t.Fatalf("partial tls flags exit = %d, want 2", code)
+	}
+}
+
+func TestRunTokenInitAndRotate(t *testing.T) {
+	dir := t.TempDir()
+	tokPath := filepath.Join(dir, "device.token")
+
+	var out, errBuf bytes.Buffer
+	deps := cliDeps{stdout: &out, stderr: &errBuf, now: time.Now, loc: time.UTC}
+	if code := run([]string{"token", "init", "--file", tokPath}, deps); code != 0 {
+		t.Fatalf("token init exit = %d, stderr = %q", code, errBuf.String())
+	}
+	tok1 := strings.TrimSpace(out.String())
+	if len(tok1) != 64 {
+		t.Fatalf("token length = %d, want 64 hex chars", len(tok1))
+	}
+
+	// Second init without --force must fail cleanly.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"token", "init", "--file", tokPath}, deps); code != 1 {
+		t.Fatalf("duplicate token init exit = %d, want 1", code)
+	}
+
+	// Rotate must replace the token with a distinct 64-char value.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"token", "rotate", "--file", tokPath}, deps); code != 0 {
+		t.Fatalf("token rotate exit = %d, stderr = %q", code, errBuf.String())
+	}
+	tok2 := strings.TrimSpace(out.String())
+	if len(tok2) != 64 || tok2 == tok1 {
+		t.Fatalf("rotated token invalid or unchanged")
 	}
 }

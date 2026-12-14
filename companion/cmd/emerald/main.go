@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -67,6 +68,8 @@ func run(args []string, deps cliDeps) int {
 		return runUsage(args[1:], deps)
 	case "serve":
 		return runServe(args[1:], deps)
+	case "token":
+		return runToken(args[1:], deps)
 	case "-h", "--help", "help":
 		printRootUsage(deps.stdout)
 		return 0
@@ -208,7 +211,12 @@ func formatProviderError(provider string, err error) string {
 func runServe(args []string, deps cliDeps) int {
 	fs := flag.NewFlagSet("emerald serve", flag.ContinueOnError)
 	fs.SetOutput(deps.stderr)
-	addr := fs.String("addr", "127.0.0.1:8787", "loopback address to listen on")
+	addr := fs.String("addr", "", "address to listen on (default 127.0.0.1:8787, or :8787 with --lan)")
+	lan := fs.Bool("lan", false, "allow LAN connections (requires a device token via --token-file or EMERALD_DEVICE_TOKEN)")
+	tokenFile := fs.String("token-file", "", "path to device token file (default ~/.config/emerald/device.token in --lan mode)")
+	requireAuthLoopback := fs.Bool("require-auth-loopback", false, "also require Bearer token for loopback requests")
+	tlsCert := fs.String("tls-cert", "", "optional TLS certificate PEM path for HTTPS")
+	tlsKey := fs.String("tls-key", "", "optional TLS private key PEM path for HTTPS")
 	refresh := fs.Duration("refresh", 60*time.Second, "background refresh interval")
 	timeout := fs.Duration("timeout", 15*time.Second, "per-provider timeout")
 	if err := fs.Parse(args); err != nil {
@@ -221,13 +229,39 @@ func runServe(args []string, deps cliDeps) int {
 		fmt.Fprintln(deps.stderr, "unexpected arguments for serve")
 		return 2
 	}
-	if err := server.ValidateLoopbackAddr(*addr); err != nil {
-		fmt.Fprintln(deps.stderr, err)
+	if (*tlsCert == "") != (*tlsKey == "") {
+		fmt.Fprintln(deps.stderr, "both --tls-cert and --tls-key must be provided together")
 		return 2
+	}
+
+	listenAddr := *addr
+	if listenAddr == "" {
+		if *lan {
+			listenAddr = ":8787"
+		} else {
+			listenAddr = "127.0.0.1:8787"
+		}
+	}
+	if !*lan {
+		if err := server.ValidateLoopbackAddr(listenAddr); err != nil {
+			fmt.Fprintf(deps.stderr, "%v (pass --lan with a device token to expose on Wi-Fi)\n", err)
+			return 2
+		}
 	}
 	if *refresh <= 0 || *timeout <= 0 {
 		fmt.Fprintln(deps.stderr, "refresh and timeout must be positive")
 		return 2
+	}
+
+	var deviceToken string
+	if *lan || *tokenFile != "" || *requireAuthLoopback {
+		tok, err := resolveDeviceToken(*tokenFile)
+		if err != nil {
+			fmt.Fprintf(deps.stderr, "device token error: %v\n", err)
+			fmt.Fprintln(deps.stderr, "hint: run `emerald token init` to generate ~/.config/emerald/device.token")
+			return 2
+		}
+		deviceToken = tok
 	}
 
 	svc := server.New(server.Config{
@@ -236,27 +270,131 @@ func runServe(args []string, deps cliDeps) int {
 			"claude":      deps.claudeReader,
 			"antigravity": deps.antigravityReader,
 		},
-		RefreshInterval: *refresh,
-		ProviderTimeout: *timeout,
-		Now:             deps.now,
+		RefreshInterval:       *refresh,
+		ProviderTimeout:       *timeout,
+		Now:                   deps.now,
+		DeviceToken:           deviceToken,
+		RequireAuthOnLoopback: *requireAuthLoopback,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Fprintf(deps.stderr, "emerald companion listening on http://%s\n", *addr)
-	if err := svc.ListenAndServe(ctx, *addr); err != nil {
+	scheme := "http"
+	if *tlsCert != "" {
+		scheme = "https"
+	}
+	if *lan {
+		_, port, _ := net.SplitHostPort(listenAddr)
+		if lanIP := server.FirstLANIPv4(); lanIP != "" && port != "" {
+			fmt.Fprintf(deps.stderr, "emerald companion listening on %s://%s:%s (LAN Bearer auth enabled)\n", scheme, lanIP, port)
+		} else {
+			fmt.Fprintf(deps.stderr, "emerald companion listening on %s://%s (LAN Bearer auth enabled)\n", scheme, listenAddr)
+		}
+	} else {
+		fmt.Fprintf(deps.stderr, "emerald companion listening on %s://%s\n", scheme, listenAddr)
+	}
+
+	if err := svc.ListenAndServeWithOptions(ctx, server.ListenOptions{
+		Addr:        listenAddr,
+		AllowLAN:    *lan,
+		TLSCertFile: *tlsCert,
+		TLSKeyFile:  *tlsKey,
+	}); err != nil {
 		fmt.Fprintf(deps.stderr, "emerald serve: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
+func resolveDeviceToken(tokenFile string) (string, error) {
+	if tokenFile != "" {
+		return server.LoadTokenFile(tokenFile)
+	}
+	if envTok := strings.TrimSpace(os.Getenv("EMERALD_DEVICE_TOKEN")); envTok != "" {
+		if err := server.ValidateToken(envTok); err != nil {
+			return "", fmt.Errorf("EMERALD_DEVICE_TOKEN: %w", err)
+		}
+		return envTok, nil
+	}
+	defaultPath, err := server.DefaultTokenPath()
+	if err != nil {
+		return "", err
+	}
+	return server.LoadTokenFile(defaultPath)
+}
+
+func runToken(args []string, deps cliDeps) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		printTokenHelp(deps.stdout)
+		return 0
+	}
+
+	sub := args[0]
+	fs := flag.NewFlagSet("emerald token "+sub, flag.ContinueOnError)
+	fs.SetOutput(deps.stderr)
+	fileFlag := fs.String("file", "", "token file path (default ~/.config/emerald/device.token)")
+	force := fs.Bool("force", false, "overwrite existing token file (for init)")
+	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(deps.stderr, "unexpected arguments for token")
+		return 2
+	}
+
+	path := *fileFlag
+	if path == "" {
+		var err error
+		path, err = server.DefaultTokenPath()
+		if err != nil {
+			fmt.Fprintln(deps.stderr, err)
+			return 1
+		}
+	}
+
+	switch sub {
+	case "path":
+		fmt.Fprintln(deps.stdout, path)
+		return 0
+	case "init", "rotate":
+		overwrite := sub == "rotate" || *force
+		tok, err := server.GenerateToken()
+		if err != nil {
+			fmt.Fprintln(deps.stderr, err)
+			return 1
+		}
+		if err := server.WriteTokenFile(path, tok, overwrite); err != nil {
+			if errors.Is(err, server.ErrTokenExists) {
+				fmt.Fprintf(deps.stderr, "token already exists at %s (use `emerald token rotate` to replace it)\n", path)
+				return 1
+			}
+			fmt.Fprintln(deps.stderr, err)
+			return 1
+		}
+		fmt.Fprintf(deps.stderr, "saved device token (0600) to %s\n", path)
+		fmt.Fprintln(deps.stdout, tok)
+		return 0
+	default:
+		fmt.Fprintf(deps.stderr, "unknown token command %q\n", sub)
+		printTokenHelp(deps.stderr)
+		return 2
+	}
+}
+
 func printRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  emerald --version")
 	fmt.Fprintln(w, "  emerald usage <codex|claude|antigravity> [--json] [--timeout 15s]")
-	fmt.Fprintln(w, "  emerald serve [--addr 127.0.0.1:8787] [--refresh 60s] [--timeout 15s]")
+	fmt.Fprintln(w, "  emerald serve [--addr 127.0.0.1:8787] [--lan] [--token-file <path>] [--refresh 60s]")
+	fmt.Fprintln(w, "  emerald token <init|rotate|path> [--file <path>]")
+}
+
+func printTokenHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: emerald token <init|rotate|path> [--file <path>] [--force]")
 }
 
 func printUsageHelp(w io.Writer) {

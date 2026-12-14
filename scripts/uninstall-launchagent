@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "LaunchAgent uninstall is only supported on macOS." >&2
+  exit 1
+fi
+
+label="foundation.wizards.emerald"
+plist_path="${HOME}/Library/LaunchAgents/${label}.plist"
+uid="$(id -u)"
+
+launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+rm -f "$plist_path"
+echo "Removed LaunchAgent ${label} (${plist_path})."

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -17,12 +18,24 @@ type Reader interface {
 	ReadUsage(ctx context.Context) (usage.Snapshot, error)
 }
 
-// Config configures the loopback companion server.
+// Config configures the companion server.
 type Config struct {
 	Readers         map[string]Reader
 	RefreshInterval time.Duration
 	ProviderTimeout time.Duration
 	Now             func() time.Time
+	// DeviceToken enables constant-time Bearer token auth for LAN clients.
+	DeviceToken string
+	// RequireAuthOnLoopback enforces DeviceToken even for 127.0.0.1 / ::1 clients.
+	RequireAuthOnLoopback bool
+}
+
+// ListenOptions configures network binding and optional TLS for ListenAndServeWithOptions.
+type ListenOptions struct {
+	Addr        string
+	AllowLAN    bool
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 type providerState struct {
@@ -34,10 +47,12 @@ type providerState struct {
 // Service caches allowlisted usage snapshots across providers and serves them
 // over a loopback-only HTTP API.
 type Service struct {
-	readers         map[string]Reader
-	refreshInterval time.Duration
-	providerTimeout time.Duration
-	now             func() time.Time
+	readers               map[string]Reader
+	refreshInterval       time.Duration
+	providerTimeout       time.Duration
+	now                   func() time.Time
+	deviceToken           string
+	requireAuthOnLoopback bool
 
 	mu     sync.RWMutex
 	states map[string]*providerState
@@ -72,11 +87,13 @@ func New(cfg Config) *Service {
 	}
 
 	return &Service{
-		readers:         readers,
-		refreshInterval: refreshInterval,
-		providerTimeout: providerTimeout,
-		now:             nowFn,
-		states:          states,
+		readers:               readers,
+		refreshInterval:       refreshInterval,
+		providerTimeout:       providerTimeout,
+		now:                   nowFn,
+		deviceToken:           cfg.DeviceToken,
+		requireAuthOnLoopback: cfg.RequireAuthOnLoopback,
+		states:                states,
 	}
 }
 
@@ -219,14 +236,29 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
 	})
-	mux.HandleFunc("GET /v1/usage", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/usage", s.withAuth(func(w http.ResponseWriter, _ *http.Request) {
 		writeBundle(w, s.Snapshot())
-	})
-	mux.HandleFunc("POST /v1/refresh", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /v1/refresh", s.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		bundle := s.RefreshAll(r.Context(), true)
 		writeBundle(w, bundle)
-	})
+	}))
 	return mux
+}
+
+func (s *Service) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.deviceToken != "" {
+			if s.requireAuthOnLoopback || !isLoopbackRemote(r.RemoteAddr) {
+				if !VerifyBearer(r.Header.Get("Authorization"), s.deviceToken) {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="emerald"`)
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+			}
+		}
+		next(w, r)
+	}
 }
 
 func writeBundle(w http.ResponseWriter, bundle usage.Bundle) {
@@ -243,10 +275,27 @@ func writeBundle(w http.ResponseWriter, bundle usage.Bundle) {
 // ListenAndServe validates addr is loopback, starts background polling, and
 // serves HTTP until ctx is cancelled.
 func (s *Service) ListenAndServe(ctx context.Context, addr string) error {
-	if err := ValidateLoopbackAddr(addr); err != nil {
-		return err
+	return s.ListenAndServeWithOptions(ctx, ListenOptions{Addr: addr})
+}
+
+// ListenAndServeWithOptions binds according to opts, enforcing a valid
+// DeviceToken whenever LAN access is enabled, and serves HTTP or HTTPS until
+// ctx is cancelled.
+func (s *Service) ListenAndServeWithOptions(ctx context.Context, opts ListenOptions) error {
+	if opts.AllowLAN {
+		if err := ValidateToken(s.deviceToken); err != nil {
+			return fmt.Errorf("LAN mode requires a valid device token: %w", err)
+		}
+	} else {
+		if err := ValidateLoopbackAddr(opts.Addr); err != nil {
+			return err
+		}
 	}
-	ln, err := net.Listen("tcp", addr)
+	if (opts.TLSCertFile == "") != (opts.TLSKeyFile == "") {
+		return errors.New("both --tls-cert and --tls-key must be set together")
+	}
+
+	ln, err := net.Listen("tcp", opts.Addr)
 	if err != nil {
 		return err
 	}
@@ -256,12 +305,21 @@ func (s *Service) ListenAndServe(ctx context.Context, addr string) error {
 	httpServer := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		TLSConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		},
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
+		var serveErr error
+		if opts.TLSCertFile != "" {
+			serveErr = httpServer.ServeTLS(ln, opts.TLSCertFile, opts.TLSKeyFile)
+		} else {
+			serveErr = httpServer.Serve(ln)
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
 		}
 		close(errCh)
 	}()
