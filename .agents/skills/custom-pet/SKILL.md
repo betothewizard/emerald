@@ -46,7 +46,10 @@ Menu Bar:
   `B` main body, `S` bottom shadow), a tiny upper-left specular glint (`W`), and
   a crisp 4-connected dark ink outline (`o`).
 - **Readable face at 16pt:** keep eyes (`E`), blush (`P` idle / `H` happy), and
-  mouth bold and high-contrast against `B`.
+  mouth bold and high-contrast against `B`. For animal silhouettes (cats,
+  foxes, etc.), give ears crisp 1px pointed tips rather than flat 2px tops, and
+  double-check mouth curvature so smiles (`w` / `‿`) never read as an accidental
+  frown (`^`).
 
 Write the candidates to a gitignored JSON file (`build/pet-candidates.json`):
 

@@ -8,28 +8,35 @@
 *a little pixel soul for your desk.*
 
 <p align="center">
-  <img src="docs/screenshots/emerald.png" alt="emerald live desktop simulator showing Mầm lá and live Codex, Claude, and Antigravity quotas" width="480" />
+  <img src="docs/screenshots/emerald.png" alt="emerald live desktop screen showing Mầm lá and live Codex, Claude, and Antigravity quotas" width="480" />
 </p>
 
-meet emerald, a tiny desk pet that keeps you company while you code,
-watches the sky shift from dawn to midnight, and silently judges your
-“one last commit” at 3 am.
+meet emerald, a tiny desk pet that keeps you company while you code, watches
+the sky shift from dawn to midnight, and silently judges your “one last commit”
+at 3 am.
 
-pick a name, tap for a heart, glance at your live AI quotas.
+pick a name, tap for a heart, glance at your live AI quotas — in your **macOS
+Menu Bar**, in the **desktop simulator**, or on a **2.8-inch ESP32-S3
+touchscreen**.
 
 your pet, your rules. 💚
 
-**live on macOS, ESP32-S3 firmware ready to flash.** the desktop simulator
-connects to a loopback Go companion that reads real **Codex**, **Claude**,
-and **Antigravity** 5h / 7d quotas directly from their official CLIs — no
-tokens spent, no credentials extracted. the ESP-IDF firmware compiles the
-same `display/` code for the **DIYMORE ES3C28P** (`./scripts/firmware build`,
-see [firmware/README.md](firmware/README.md)).
+## contents
+
+- [say hi](#say-hi)
+- [live AI quotas](#live-ai-quotas)
+- [customize your pet](#customize-your-pet)
+- [macOS menu bar app](#macos-menu-bar-app)
+- [desktop simulator](#desktop-simulator)
+- [ESP32-S3 hardware & LAN mode](#esp32-s3-hardware--lan-mode)
+- [developer setup](#developer-setup)
+- [acknowledgements](#acknowledgements)
 
 ## say hi
 
-on first boot, your pet starts as `emerald` (Mầm lá). press **N** anytime to
-give it your own name — it saves locally and sticks across restarts.
+on first boot, your pet starts as `emerald` (Mầm lá). rename it anytime (press
+**N** in the simulator or right-click the Menu Bar icon → **Rename Pet...**) —
+it saves locally and sticks across restarts.
 
 the sky behind your pet automatically follows your local clock through
 **dawn**, **day** (with soft clouds), **sunset**, and **night** (with a
@@ -39,11 +46,11 @@ crescent moon and stars).
   <img src="docs/screenshots/skies.png" alt="emerald dynamic skies across dawn, day, sunset, and night" width="640" />
 </p>
 
-## first trick
+## live AI quotas
 
-you’re mid-refactor. do you have enough Codex, Claude, or Antigravity quota
-left to finish? a glance at emerald tells you how much you’ve used across
-all three providers, all without leaving your editor.
+you’re mid-refactor. do you have enough **Codex**, **Claude**, or
+**Antigravity** quota left to finish? a glance at emerald tells you how much
+you’ve used across all three providers, without leaving your editor.
 
 | what’s happening | what you’ll see |
 | --- | --- |
@@ -54,34 +61,27 @@ all three providers, all without leaving your editor.
 | connection lost (`OFFLINE`) | last known values dimmed/preserved while the pet stays responsive |
 | reset time passed without a fresh reading | `...` (awaiting data) until a new reading arrives |
 
-your Mac processes provider data locally via each tool’s official CLI
-(`codex app-server`, `claude` stdio control protocol, `agy usage --json`).
-only allowlisted usage figures and timestamps leave the companion — prompts,
-session files, account IDs, and OAuth tokens stay untouched.
+your Mac reads provider quotas locally through each tool’s official CLI
+(`codex app-server`, `claude` stdio control protocol, `agy usage --json`) — no
+tokens spent, no credentials extracted. only allowlisted usage figures and
+timestamps leave the companion; prompts, session files, account IDs, and OAuth
+tokens stay untouched.
 
-## build your own
+curious how it works under the hood? [read the architecture guide](docs/architecture.md).
 
-1. **try emerald on your Mac.** the 320 × 240 simulator renders the same
-   shared C++ / LVGL screen planned for the board. run live against your
-   local CLIs or pass `--demo` for offline sample data.
-2. **make room on your desk.** the first hardware target is a DIYMORE
-   ES3C28P with a 2.8-inch touchscreen, USB-C power, and local Wi-Fi. the
-   shared `display/` code (including the touch reload button and dynamic sky)
-   is kept portable for the board.
-3. **teach your pet new tricks.** mood reactions, custom outfits, and a
-   tiny victory dance when your agent finishes a task are on the horizon.
+## customize your pet
 
-the DIY build and any future preassembled edition share the same core
-features. no emerald account or subscription required.
-
-### customize your pet with `/custom-pet`
+the pet art lives in a single 32 × 32 pixel-art header
+([`display/pet_sprite.hpp`](display/pet_sprite.hpp)), shared across the macOS
+Menu Bar icon (1:1 Retina), Popover, SDL simulator, and ESP32-S3 screen.
 
 want a cat, mushroom, ghost, or wizard-hat bean instead of Mầm lá? this repo
-ships a built-in agent skill ([`.agents/skills/custom-pet/SKILL.md`](.agents/skills/custom-pet/SKILL.md),
-symlinked to `.claude/skills` for Claude Code) that works with Claude Code,
-Codex, Antigravity, and other Agent Skills–compatible tools.
+ships a built-in agent skill
+([`.agents/skills/custom-pet/SKILL.md`](.agents/skills/custom-pet/SKILL.md),
+symlinked to `.claude/skills` for Claude Code) that works with **Claude Code**,
+**Codex**, **Antigravity**, and other Agent Skills–compatible tools.
 
-open the repo in your AI coding agent and ask:
+open the repo in your AI coding agent and run:
 
 ```text
 /custom-pet
@@ -89,16 +89,71 @@ open the repo in your AI coding agent and ask:
 
 your agent will ask a few quick questions (shape, colors, head accessory, eye
 vibe, and pet name), render a side-by-side 32 × 32 preview (including the 1:1
-Retina macOS menu bar icon), update the shared `display/pet_sprite.hpp`, and
-verify the build automatically.
+Retina macOS Menu Bar icon), update `display/pet_sprite.hpp`, and verify the
+build automatically.
 
-curious how the pet works? [read the architecture guide](docs/architecture.md).
+## macOS menu bar app
+
+want emerald tucked into your macOS Menu Bar with **no Dock icon**? build and
+launch the native Cocoa popover (`Emerald.app`, reusing the exact same
+`display/scene.cpp` with zero Electron or SDL2):
+
+```sh
+./scripts/menubar                    # builds build/Emerald.app and opens it in the menu bar
+```
+
+- **Left-click the pet icon** — drops down the 320 × 240 live pet popover (0% CPU while closed).
+- **Right-click the pet icon** — Reload, preview Sky (`Auto / Dawn / Day / Sunset / Night`), Rename Pet, Quit.
+- Drag `build/Emerald.app` to `/Applications` (and optionally add it to macOS **Login Items**) — the Go companion is bundled right inside.
+
+## desktop simulator
+
+install SDL2 and launch the standalone simulator window:
+
+```sh
+brew install sdl2
+./scripts/simulator                  # live mode (auto-starts companion)
+./scripts/simulator --demo           # offline demo mode
+```
+
+the first build downloads LVGL 9.2.2; after that, offline builds work without
+network access.
+
+- **Click pet** — happy jump and heart.
+- **Click `↻`** (top-right) or press **R** — trigger a live refresh (`POST /v1/refresh`).
+- **T** — cycle sky preview (**Auto → Dawn → Day → Sunset → Night**).
+- **1, 2, 3** — change window zoom.
+- **N** — rename your pet (up to 16 ASCII letters, digits, spaces, hyphens, or underscores; **Return** saves, **Esc** cancels).
+- **Esc** — close the window.
+
+for a headless smoke test, run `SDL_VIDEODRIVER=dummy ./scripts/simulator --test`.
+
+## ESP32-S3 hardware & LAN mode
+
+the first hardware target is a **DIYMORE ES3C28P** (ESP32-S3, 2.8-inch
+touchscreen, USB-C power, local Wi-Fi). the ESP-IDF 5.4 firmware compiles the
+exact same `display/` code — see [firmware/README.md](firmware/README.md) for
+wiring, build (`./scripts/firmware build`), and flashing instructions.
+
+to serve usage readings over local Wi-Fi (opt-in, constant-time Bearer token
+auth, optional TLS) and auto-start the companion at macOS login:
+
+```sh
+./build/emerald token init           # generate 256-bit device token (0600)
+./build/emerald serve --lan          # opt-in Wi-Fi LAN mode with Bearer auth
+./scripts/install-launchagent --lan  # auto-start companion at login (omit --lan for loopback-only)
+./scripts/uninstall-launchagent      # stop and remove the LaunchAgent
+```
+
+the DIY build and any future preassembled edition share the same core features.
+no emerald account or subscription required. mood reactions and an agent
+victory dance hook are next on the roadmap.
 
 ## developer setup
 
-with Go 1.26.2+, a C++17 compiler, and Python 3 installed, run these
-commands from the repo root. the local tool environment keeps CMake and
-clang-format out of your system packages.
+with Go 1.26.2+, a C++17 compiler, and Python 3 installed, run these commands
+from the repo root. the local tool environment keeps CMake and clang-format out
+of your system packages:
 
 ```sh
 python3 -m venv .tools
@@ -114,55 +169,7 @@ this builds the companion CLI and runs all Go and C++ checks:
 ./build/emerald usage codex          # or: claude, antigravity (alias: agy)
 ./build/emerald usage codex --json   # allowlisted v1 JSON snapshot
 ./build/emerald serve                # loopback HTTP API on 127.0.0.1:8787
-./build/emerald token init           # generate 256-bit device token (0600)
-./build/emerald serve --lan          # opt-in Wi-Fi LAN mode with Bearer auth
 ```
-
-### auto-start on macOS
-
-install the companion as a macOS LaunchAgent so it starts automatically at
-login (and stays running in the background for the simulator or ESP32-S3):
-
-```sh
-./scripts/install-launchagent --lan  # omit --lan for loopback-only
-./scripts/uninstall-launchagent      # stop and remove the LaunchAgent
-```
-
-### macOS menu bar popover (`Emerald.app`)
-
-want emerald tucked into your macOS menu bar with **no Dock icon**? build
-and launch the native Cocoa popover (reusing the exact same `display/scene.cpp`
-with zero Electron or SDL2):
-
-```sh
-./scripts/menubar                    # builds build/Emerald.app and opens it in the menu bar
-```
-
-- **Left-click the sprout icon** — drops down the 320 × 240 live pet popover (0% CPU while closed).
-- **Right-click the sprout icon** — Reload, preview Sky (`Auto / Dawn / Day / Sunset / Night`), Rename Pet, Quit.
-- Drag `build/Emerald.app` to `/Applications` (and optionally add it to macOS **Login Items**) — the Go companion is bundled right inside.
-
-### meet emerald on your Mac (SDL simulator)
-
-after the setup above, install SDL2 and launch the simulator:
-
-```sh
-brew install sdl2
-./scripts/simulator                  # live mode (auto-starts companion)
-./scripts/simulator --demo           # offline demo mode
-```
-
-the first build downloads LVGL 9.2.2. after that, offline builds work
-without network access.
-
-- **Click Mầm lá** — happy jump and heart.
-- **Click `↻`** (top-right) or press **R** — trigger a live refresh (`POST /v1/refresh`).
-- **T** — cycle sky preview (**Auto → Dawn → Day → Sunset → Night**).
-- **1, 2, 3** — change window zoom.
-- **N** — rename your pet (up to 16 ASCII letters, digits, spaces, hyphens, or underscores; **Return** saves, **Esc** cancels).
-- **Esc** — close the window.
-
-for a headless smoke test, use `SDL_VIDEODRIVER=dummy ./scripts/simulator --test`.
 
 ## acknowledgements
 
