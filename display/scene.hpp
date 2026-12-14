@@ -4,13 +4,31 @@
 
 // A single 320x240 LVGL screen. The host supplies time, input and storage.
 namespace emerald {
-struct DemoUsage {
-  int codex_5h, codex_7d;
-  int claude_5h, claude_7d;
-  int antigravity_pro, antigravity_flash;
+enum class Action { None, Pet, Reload };
+
+struct WindowView {
+  // 0..100 = percentage used, -1 = missing ("-"), -2 = awaiting data ("...")
+  int used_percent = -1;
 };
-void mount(DemoUsage sample);
+
+struct ProviderUsage {
+  WindowView primary;
+  WindowView secondary;
+  bool available = false;
+};
+
+struct DashboardUsage {
+  ProviderUsage codex;
+  ProviderUsage claude;
+  ProviderUsage antigravity;
+  bool live = false;
+  bool offline = false;
+  bool reloading = false;
+};
+
+void mount(const DashboardUsage &initial);
+void update_usage(const DashboardUsage &usage);
 void show_name(const std::string &name);
 void tick(uint32_t ms);
-void tap(int x, int y, uint32_t ms);
+Action tap(int x, int y, uint32_t ms);
 } // namespace emerald

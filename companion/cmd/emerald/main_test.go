@@ -297,3 +297,14 @@ func TestRunUsageAntigravityTextJSONAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestRunServeRejectsNonLoopbackAddr(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := cliDeps{stdout: &out, stderr: &errBuf, now: time.Now, loc: time.UTC}
+	if code := run([]string{"serve", "--addr", "0.0.0.0:8787"}, deps); code != 2 {
+		t.Fatalf("non-loopback serve exit = %d, want 2", code)
+	}
+	if !strings.Contains(errBuf.String(), "loopback") {
+		t.Fatalf("expected loopback error on stderr, got %q", errBuf.String())
+	}
+}
