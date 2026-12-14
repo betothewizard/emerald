@@ -51,6 +51,8 @@ credentials stay on your Mac.
 the DIY build and any future preassembled edition should share the same
 core features. no emerald account or subscription required.
 
+curious how the pet works? [read the architecture proposal](docs/architecture.md).
+
 ## acknowledgements
 
 inspired by [ClawTicker](https://github.com/nateQQ/clawticker) by Nate.
