@@ -28,6 +28,7 @@ struct DashboardUsage {
 
 void mount(const DashboardUsage &initial);
 void update_usage(const DashboardUsage &usage);
+void set_local_minutes(int minutes_since_midnight);
 void show_name(const std::string &name);
 void tick(uint32_t ms);
 Action tap(int x, int y, uint32_t ms);

@@ -65,6 +65,35 @@ DashboardUsage demo_usage() {
   return u;
 }
 
+int local_minutes_now() {
+  std::time_t t = std::time(nullptr);
+  std::tm tm_local{};
+  localtime_r(&t, &tm_local);
+  return tm_local.tm_hour * 60 + tm_local.tm_min;
+}
+
+struct SkyPreset {
+  const char *label;
+  int minutes; // -1 = live local clock
+};
+
+constexpr SkyPreset kSkyPresets[] = {
+    {nullptr, -1},
+    {"dawn (06:15)", 6 * 60 + 15},
+    {"day (12:30)", 12 * 60 + 30},
+    {"sunset (18:15)", 18 * 60 + 15},
+    {"night (01:00)", 1 * 60},
+};
+
+std::string window_title(bool editing, int sky_index) {
+  if (editing)
+    return "name your pet  /  enter to save  /  esc to cancel";
+  if (sky_index > 0)
+    return std::string("emerald  /  sky: ") + kSkyPresets[sky_index].label +
+           "  /  T cycle sky";
+  return "emerald  /  1-3 zoom  /  N rename  /  R reload  /  T sky";
+}
+
 struct LivePoller {
   std::string host;
   int port = 8787;
@@ -251,6 +280,26 @@ int run_self_tests(SDL_Window *window) {
   update_usage(parsed);
   render(window, 2500);
 
+  // Verify dynamic time-of-day sky changes across sunset, day, night, and wraps
+  // out-of-range inputs safely.
+  set_local_minutes(18 * 60 + 15);
+  render(window, 2500);
+  Frame sunset_frame = frame;
+  set_local_minutes(12 * 60 + 30);
+  render(window, 2500);
+  Frame day_frame = frame;
+  set_local_minutes(1 * 60);
+  render(window, 2500);
+  Frame night_frame = frame;
+  if (sunset_frame == day_frame || day_frame == night_frame ||
+      sunset_frame == night_frame)
+    return 1;
+  set_local_minutes(-60); // 23:00 (night)
+  set_local_minutes(1440 + 12 * 60 + 30);
+  render(window, 2500);
+  if (frame != day_frame)
+    return 1;
+
   if (valid("   ") || valid("abcdefghijklmnopq") || !valid("moss"))
     return 1;
   return 0;
@@ -297,8 +346,12 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
 
   bool editing = false;
   int zoom = 2;
+  int sky_index = 0;
+  set_local_minutes(local_minutes_now());
   uint32_t last = SDL_GetTicks() - 125;
   for (;;) {
+    if (sky_index == 0)
+      set_local_minutes(local_minutes_now());
     DashboardUsage updated;
     if (poller.take_update(updated))
       update_usage(updated);
@@ -339,6 +392,13 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
           return 0;
         } else if (key == SDLK_r && !e.key.repeat) {
           poller.trigger_reload();
+        } else if (key == SDLK_t && !e.key.repeat) {
+          sky_index =
+              (sky_index + 1) %
+              static_cast<int>(sizeof(kSkyPresets) / sizeof(kSkyPresets[0]));
+          set_local_minutes(kSkyPresets[sky_index].minutes < 0
+                                ? local_minutes_now()
+                                : kSkyPresets[sky_index].minutes);
         } else if (key == SDLK_n && !e.key.repeat) {
           draft.clear();
           editing = true;
@@ -350,10 +410,7 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
       }
       if (e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT) {
         show_name(editing ? draft + "_" : name);
-        SDL_SetWindowTitle(
-            window, editing
-                        ? "name your pet  /  enter to save  /  esc to cancel"
-                        : "emerald  /  1-3 zoom  /  N rename  /  R reload");
+        SDL_SetWindowTitle(window, window_title(editing, sky_index).c_str());
       }
     }
     auto now = SDL_GetTicks();
@@ -382,10 +439,10 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "%s\n", SDL_GetError());
     return 1;
   }
-  auto *window = SDL_CreateWindow(
-      "emerald  /  1-3 zoom  /  N rename  /  R reload", SDL_WINDOWPOS_CENTERED,
-      SDL_WINDOWPOS_CENTERED, emerald::width * 2, emerald::height * 2,
-      opts.test ? SDL_WINDOW_HIDDEN : 0);
+  auto *window =
+      SDL_CreateWindow(window_title(false, 0).c_str(), SDL_WINDOWPOS_CENTERED,
+                       SDL_WINDOWPOS_CENTERED, emerald::width * 2,
+                       emerald::height * 2, opts.test ? SDL_WINDOW_HIDDEN : 0);
   if (!window) {
     std::fprintf(stderr, "%s\n", SDL_GetError());
     return 1;

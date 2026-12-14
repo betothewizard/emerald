@@ -3,61 +3,67 @@
 *a little pixel soul for your desk.*
 
 meet emerald, a tiny desk pet that keeps you company while you code,
-naps when you're away, and silently judges your “one last commit” at 3 am.
+watches the sky shift from dawn to midnight, and silently judges your
+“one last commit” at 3 am.
 
-pick a name, change the look, teach your little buddy new tricks.
+pick a name, tap for a heart, glance at your live AI quotas.
 
 your pet, your rules. 💚
 
-**still cooking.** meet emerald in the desktop simulator. the numbers marked
-DEMO are sample percentages used. Codex and Claude show 5h and 7d windows.
-Antigravity shows illustrative Pro and Flash meters. live integrations and
-ESP32 firmware are still ahead.
+**live on macOS, ESP32-S3 next.** the desktop simulator connects to a
+loopback Go companion that reads real **Codex**, **Claude**, and
+**Antigravity** 5h / 7d quotas directly from their official CLIs — no tokens
+spent, no credentials extracted. ESP32-S3 firmware is still ahead.
 
 ## say hi
 
-on first boot, your pet will greet you with “hi, i’m emerald!”
-keep the name or pick your own. you can rename your pet anytime in settings.
+on first boot, your pet starts as `emerald` (Mầm lá). press **N** anytime to
+give it your own name — it saves locally and sticks across restarts.
+
+the sky behind your pet automatically follows your local clock through
+**dawn**, **day** (with soft clouds), **sunset**, and **night** (with a
+crescent moon and stars).
 
 ## first trick
 
-you’re mid-refactor. do you have enough Codex quota left to finish?
-a glance at emerald will tell you how much you’ve used and when each
-limit resets, all without leaving your editor.
-
-we’ll start with one Codex account on macOS. here’s how the first screen
-should behave, even when the data gets weird.
+you’re mid-refactor. do you have enough Codex, Claude, or Antigravity quota
+left to finish? a glance at emerald tells you how much you’ve used across
+all three providers, all without leaving your editor.
 
 | what’s happening | what you’ll see |
 | --- | --- |
-| fresh reading | percentage used for each limit, local reset date and time, and last update time |
-| no usage yet | 0% used |
-| one limit is missing | a dash for that limit, with the other reading still visible |
-| connection lost | last known values marked offline, with a timestamp |
-| reset time passed without a fresh reading | “awaiting data” for that limit until a new reading arrives |
+| fresh reading (`LIVE`) | 5h and 7d percentages used across Codex, Claude, and Antigravity |
+| manual refresh (`SYNC...`) | spinning pixel reload icon (`↻`) while the companion refreshes all providers |
+| no usage yet | `0%` used |
+| one limit is missing | `-` for that limit, with other readings still visible |
+| connection lost (`OFFLINE`) | last known values dimmed/preserved while the pet stays responsive |
+| reset time passed without a fresh reading | `...` (awaiting data) until a new reading arrives |
 
-your Mac will process session data locally. only usage figures, timing and
-connection status will travel to the device. prompts, session files and
-credentials stay on your Mac.
+your Mac processes provider data locally via each tool’s official CLI
+(`codex app-server`, `claude` stdio control protocol, `agy usage --json`).
+only allowlisted usage figures and timestamps leave the companion — prompts,
+session files, account IDs, and OAuth tokens stay untouched.
 
 ## build your own
 
-1. **try the simulator on your Mac.** the 320 × 240 simulator lets you meet your
-   pet with sample data before you buy hardware or connect a Codex account.
-2. **make room on your desk.** the first hardware target is a DIYMORE ES3C28P
-   with a 2.8-inch touchscreen, USB-C power and local Wi-Fi. the first
-   milestone is the same pet and usage screen running on both displays.
-3. **teach your pet new tricks.** we’d love to see custom outfits, Claude usage
-   and a tiny victory dance when your agent finishes a task.
+1. **try emerald on your Mac.** the 320 × 240 simulator renders the same
+   shared C++ / LVGL screen planned for the board. run live against your
+   local CLIs or pass `--demo` for offline sample data.
+2. **make room on your desk.** the first hardware target is a DIYMORE
+   ES3C28P with a 2.8-inch touchscreen, USB-C power, and local Wi-Fi. the
+   shared `display/` code (including the touch reload button and dynamic sky)
+   is kept portable for the board.
+3. **teach your pet new tricks.** mood reactions, custom outfits, and a
+   tiny victory dance when your agent finishes a task are on the horizon.
 
-the DIY build and any future preassembled edition should share the same
-core features. no emerald account or subscription required.
+the DIY build and any future preassembled edition share the same core
+features. no emerald account or subscription required.
 
-curious how the pet works? [read the architecture proposal](docs/architecture.md).
+curious how the pet works? [read the architecture guide](docs/architecture.md).
 
 ## developer setup
 
-with Go 1.26.2+, a C++17 compiler and Python 3 installed, run these
+with Go 1.26.2+, a C++17 compiler, and Python 3 installed, run these
 commands from the repo root. the local tool environment keeps CMake and
 clang-format out of your system packages.
 
@@ -68,23 +74,34 @@ git config --local core.hooksPath .githooks
 ./scripts/check
 ```
 
-this builds the companion CLI and checks the shared display defaults.
-try `./build/emerald --version`.
+this builds the companion CLI and runs all Go and C++ checks:
+
+```sh
+./build/emerald --version
+./build/emerald usage codex          # or: claude, antigravity (alias: agy)
+./build/emerald usage codex --json   # allowlisted v1 JSON snapshot
+./build/emerald serve                # loopback HTTP API on 127.0.0.1:8787
+```
 
 ### meet emerald on your Mac
 
-after the setup above, install SDL2 and start the simulator.
+after the setup above, install SDL2 and launch the simulator:
 
 ```sh
 brew install sdl2
-./scripts/simulator
+./scripts/simulator                  # live mode (auto-starts companion)
+./scripts/simulator --demo           # offline demo mode
 ```
 
-the first build downloads LVGL 9.2.2. after that, the demo runs offline.
-click the pet for a heart. press **1**, **2** or **3** to change the zoom.
-press **N**, type a new name (up to 16 ASCII letters, digits, spaces,
-hyphens or underscores) and press **Return** to save locally.
-**Esc** cancels an edit or closes the window.
+the first build downloads LVGL 9.2.2. after that, offline builds work
+without network access.
+
+- **Click Mầm lá** — happy jump and heart.
+- **Click `↻`** (top-right) or press **R** — trigger a live refresh (`POST /v1/refresh`).
+- **T** — cycle sky preview (**Auto → Dawn → Day → Sunset → Night**).
+- **1, 2, 3** — change window zoom.
+- **N** — rename your pet (up to 16 ASCII letters, digits, spaces, hyphens, or underscores; **Return** saves, **Esc** cancels).
+- **Esc** — close the window.
 
 for a headless smoke test, use `SDL_VIDEODRIVER=dummy ./scripts/simulator --test`.
 
