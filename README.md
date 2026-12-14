@@ -74,6 +74,24 @@ session files, account IDs, and OAuth tokens stay untouched.
 the DIY build and any future preassembled edition share the same core
 features. no emerald account or subscription required.
 
+### customize your pet with `/custom-pet`
+
+want a cat, mushroom, ghost, or wizard-hat bean instead of Mầm lá? this repo
+ships a built-in agent skill ([`.agents/skills/custom-pet/SKILL.md`](.agents/skills/custom-pet/SKILL.md),
+symlinked to `.claude/skills` for Claude Code) that works with Claude Code,
+Codex, Antigravity, and other Agent Skills–compatible tools.
+
+open the repo in your AI coding agent and ask:
+
+```text
+/custom-pet
+```
+
+your agent will ask a few quick questions (shape, colors, head accessory, eye
+vibe, and pet name), render a side-by-side 32 × 32 preview (including the 1:1
+Retina macOS menu bar icon), update the shared `display/pet_sprite.hpp`, and
+verify the build automatically.
+
 curious how the pet works? [read the architecture guide](docs/architecture.md).
 
 ## developer setup
