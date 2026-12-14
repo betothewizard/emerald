@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/betothewizard/emerald/companion/internal/antigravity"
+	"github.com/betothewizard/emerald/companion/internal/claude"
 	"github.com/betothewizard/emerald/companion/internal/codex"
 	"github.com/betothewizard/emerald/companion/internal/usage"
 )
@@ -129,8 +130,85 @@ func TestRunUsageCodexTextAndJSON(t *testing.T) {
 	t.Run("unsupported provider returns exit 2", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		deps := cliDeps{stdout: &out, stderr: &errBuf, codexReader: stubReader{}, now: time.Now, loc: time.UTC}
-		if code := run([]string{"usage", "claude"}, deps); code != 2 {
+		if code := run([]string{"usage", "unknown-provider"}, deps); code != 2 {
 			t.Fatalf("exit = %d, want 2", code)
+		}
+	})
+}
+
+func TestRunUsageClaudeTextJSONAndErrors(t *testing.T) {
+	now := time.Unix(1800000100, 0).UTC()
+	sample := usage.Snapshot{
+		Version:    usage.SchemaVersion,
+		ObservedAt: int64Ptr(1800000000),
+		Source:     usage.SourceOK,
+		Primary: &usage.Window{
+			UsedPercent:        0,
+			WindowDurationMins: intPtr(300),
+			ResetsAt:           int64Ptr(1800003600),
+		},
+		Secondary: &usage.Window{
+			UsedPercent:        59.8,
+			WindowDurationMins: intPtr(10080),
+			ResetsAt:           int64Ptr(1800500000),
+		},
+	}
+
+	t.Run("claude text output", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:       &out,
+			stderr:       &errBuf,
+			claudeReader: stubReader{snap: sample},
+			now:          func() time.Time { return now },
+			loc:          time.UTC,
+		}
+		if code := run([]string{"usage", "claude"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		text := out.String()
+		for _, want := range []string{"claude (ok)", "primary (5h):", "0% used", "secondary (7d):", "59.8% used"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("output missing %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("claude json output", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:       &out,
+			stderr:       &errBuf,
+			claudeReader: stubReader{snap: sample},
+			now:          func() time.Time { return now },
+			loc:          time.UTC,
+		}
+		if code := run([]string{"usage", "claude", "--json"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		decoded, err := usage.Decode(bytes.TrimSpace(out.Bytes()))
+		if err != nil {
+			t.Fatalf("Decode output failed: %v", err)
+		}
+		if decoded.Secondary == nil || decoded.Secondary.UsedPercent != 59.8 {
+			t.Fatalf("decoded secondary = %+v, want 59.8", decoded.Secondary)
+		}
+	})
+
+	t.Run("claude signed out error", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:       &out,
+			stderr:       &errBuf,
+			claudeReader: stubReader{err: claude.ErrNotSignedIn},
+			now:          func() time.Time { return now },
+			loc:          time.UTC,
+		}
+		if code := run([]string{"usage", "claude"}, deps); code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "claude auth login") {
+			t.Fatalf("expected claude auth login guidance on stderr, got %q", errBuf.String())
 		}
 	})
 }
