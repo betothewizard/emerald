@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -139,5 +141,111 @@ func TestCachingFailurePreservationAndRefreshCoalescing(t *testing.T) {
 	}
 	if afterFail.Primary == nil || afterFail.Primary.UsedPercent != 42 {
 		t.Fatalf("codex primary after failure = %+v, want preserved 42%%", afterFail.Primary)
+	}
+}
+
+func TestLANBearerAuthAndLoopbackBypass(t *testing.T) {
+	token, err := GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	svc := New(Config{
+		Readers:     map[string]Reader{"codex": &fakeReader{snap: usage.Unavailable()}},
+		DeviceToken: token,
+	})
+	handler := svc.Handler()
+
+	// Remote LAN request without token must get 401.
+	reqNoAuth := httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	reqNoAuth.RemoteAddr = "192.168.1.42:54321"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqNoAuth)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("LAN no-auth status = %d, want 401", rec.Code)
+	}
+
+	// Remote LAN request with wrong token must get 401.
+	reqWrong := httptest.NewRequest(http.MethodPost, "/v1/refresh", nil)
+	reqWrong.RemoteAddr = "192.168.1.42:54321"
+	reqWrong.Header.Set("Authorization", "Bearer wrong-token-value-0000")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqWrong)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("LAN wrong-token status = %d, want 401", rec.Code)
+	}
+
+	// Remote LAN request with valid Bearer token must succeed.
+	reqValid := httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	reqValid.RemoteAddr = "192.168.1.42:54321"
+	reqValid.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqValid)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("LAN valid-token status = %d, want 200", rec.Code)
+	}
+
+	// Local simulator on loopback works without a token by default.
+	reqLocal := httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	reqLocal.RemoteAddr = "127.0.0.1:50000"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqLocal)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("loopback bypass status = %d, want 200", rec.Code)
+	}
+
+	// Health endpoint stays readable for local liveness checks.
+	reqHealth := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	reqHealth.RemoteAddr = "192.168.1.42:54321"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqHealth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", rec.Code)
+	}
+}
+
+func TestTokenFileLifecycleAndLANRequiresToken(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "emerald", "device.token")
+
+	tok1, err := GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	if err := WriteTokenFile(path, tok1, false); err != nil {
+		t.Fatalf("WriteTokenFile: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat token file: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("token file perm = %o, want 0600", perm)
+	}
+
+	// Second write without overwrite must fail with ErrTokenExists.
+	if err := WriteTokenFile(path, tok1, false); !errors.Is(err, ErrTokenExists) {
+		t.Fatalf("duplicate write err = %v, want ErrTokenExists", err)
+	}
+
+	// Rotate overwrites cleanly.
+	tok2, err := GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken 2: %v", err)
+	}
+	if err := WriteTokenFile(path, tok2, true); err != nil {
+		t.Fatalf("rotate WriteTokenFile: %v", err)
+	}
+	loaded, err := LoadTokenFile(path)
+	if err != nil || loaded != tok2 {
+		t.Fatalf("LoadTokenFile = (%q, %v), want %q", loaded, err, tok2)
+	}
+
+	// LAN mode without a token must refuse to start.
+	svc := New(Config{})
+	if err := svc.ListenAndServeWithOptions(context.Background(), ListenOptions{
+		Addr:     "0.0.0.0:0",
+		AllowLAN: true,
+	}); err == nil {
+		t.Fatal("expected LAN mode without token to fail")
 	}
 }

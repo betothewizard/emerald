@@ -96,6 +96,18 @@ this builds the companion CLI and runs all Go and C++ checks:
 ./build/emerald usage codex          # or: claude, antigravity (alias: agy)
 ./build/emerald usage codex --json   # allowlisted v1 JSON snapshot
 ./build/emerald serve                # loopback HTTP API on 127.0.0.1:8787
+./build/emerald token init           # generate 256-bit device token (0600)
+./build/emerald serve --lan          # opt-in Wi-Fi LAN mode with Bearer auth
+```
+
+### auto-start on macOS
+
+install the companion as a macOS LaunchAgent so it starts automatically at
+login (and stays running in the background for the simulator or ESP32-S3):
+
+```sh
+./scripts/install-launchagent --lan  # omit --lan for loopback-only
+./scripts/uninstall-launchagent      # stop and remove the LaunchAgent
 ```
 
 ### meet emerald on your Mac
