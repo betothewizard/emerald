@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+msg_file="${1:?commit message file required}"
+subject=$(head -n1 "$msg_file" | tr -d '\r')
+
+# Allow git-generated merge, revert, fixup, and squash commits.
+if [[ "$subject" =~ ^(Merge|Revert|fixup!|squash!)[[:space:]] ]]; then
+  exit 0
+fi
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: [a-z0-9].+$'
+if [[ ! "$subject" =~ $pattern ]]; then
+  cat >&2 <<EOF
+Invalid commit subject: "$subject"
+
+Expected Conventional Commits format:
+  <type>(<scope>): <lowercase summary>
+
+Examples:
+  feat(display): add dynamic time-of-day sky
+  fix(companion): avoid duplicate refresh subprocesses
+  docs(readme): add setup instructions
+  chore(ci): enforce conventional commits
+
+Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
+EOF
+  exit 1
+fi
