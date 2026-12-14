@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "The native menu bar popover is only supported on macOS." >&2
+  exit 1
+fi
+
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/bin:$PATH"
+
+mode="launch"
+app_args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --test)
+      mode="test"
+      shift
+      ;;
+    --build-only)
+      mode="build"
+      shift
+      ;;
+    *)
+      app_args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON
+cmake --build build/menubar --parallel 6
+
+if [[ "$mode" == "test" ]]; then
+  exec build/menubar/menubar/emerald-menubar --test
+fi
+
+# Package a self-contained Emerald.app bundle (menu bar app + Go companion).
+app_dir="build/Emerald.app"
+macos_dir="${app_dir}/Contents/MacOS"
+mkdir -p "$macos_dir"
+cp menubar/Info.plist "${app_dir}/Contents/Info.plist"
+cp build/menubar/menubar/emerald-menubar "${macos_dir}/emerald-menubar"
+(cd companion && go build -o "../${macos_dir}/emerald" ./cmd/emerald)
+chmod +x "${macos_dir}/emerald-menubar" "${macos_dir}/emerald"
+
+if [[ "$mode" == "build" ]]; then
+  echo "Built ${app_dir}"
+  exit 0
+fi
+
+# Restart cleanly if an older Emerald.app instance is already running.
+pkill -x emerald-menubar 2>/dev/null || true
+sleep 0.2
+if [[ ${#app_args[@]} -gt 0 ]]; then
+  open -a "$PWD/${app_dir}" --args "${app_args[@]}"
+else
+  open -a "$PWD/${app_dir}"
+fi
+echo "Emerald is running in your macOS Menu Bar (click the sprout icon at top-right)."

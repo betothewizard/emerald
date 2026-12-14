@@ -110,7 +110,21 @@ login (and stays running in the background for the simulator or ESP32-S3):
 ./scripts/uninstall-launchagent      # stop and remove the LaunchAgent
 ```
 
-### meet emerald on your Mac
+### macOS menu bar popover (`Emerald.app`)
+
+want emerald tucked into your macOS menu bar with **no Dock icon**? build
+and launch the native Cocoa popover (reusing the exact same `display/scene.cpp`
+with zero Electron or SDL2):
+
+```sh
+./scripts/menubar                    # builds build/Emerald.app and opens it in the menu bar
+```
+
+- **Left-click the sprout icon** — drops down the 320 × 240 live pet popover (0% CPU while closed).
+- **Right-click the sprout icon** — Reload, preview Sky (`Auto / Dawn / Day / Sunset / Night`), Rename Pet, Quit.
+- Drag `build/Emerald.app` to `/Applications` (and optionally add it to macOS **Login Items**) — the Go companion is bundled right inside.
+
+### meet emerald on your Mac (SDL simulator)
 
 after the setup above, install SDL2 and launch the simulator:
 

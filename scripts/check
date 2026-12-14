@@ -21,7 +21,7 @@ if [[ $status != 2 ]]; then
   echo "Expected exit code 2 for an unknown command, got $status" >&2
   exit 1
 fi
-clang-format --dry-run --Werror display/*.cpp display/*.hpp simulator/*.cpp simulator/*.h firmware/main/*.cpp firmware/main/*.hpp
+clang-format --dry-run --Werror display/*.cpp display/*.hpp simulator/*.cpp simulator/*.h firmware/main/*.cpp firmware/main/*.hpp menubar/*.mm
 cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build
 ctest --test-dir build --output-on-failure --no-tests=error
