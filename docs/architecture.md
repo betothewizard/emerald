@@ -19,7 +19,8 @@ Antigravity (`agy usage`) ───┘             │                          
 | Mac companion (`companion/`) | Go, standard library only, zero external deps | Subprocesses, JSON, concurrency, and HTTP fit the standard library cleanly in a single binary. |
 | Shared screen (`display/`) | Portable C++17 with LVGL 9, built with CMake | Both desktop simulator and ESP32-S3 compile the same layout, pixel art, dynamic time-of-day sky, touch actions, and offline rules. |
 | Mac simulator (`simulator/`) | SDL2 window, local clock, POSIX loopback HTTP thread | Live desktop preview and headless CI verification without hardware. |
-| Device (planned) | ESP-IDF for the DIYMORE ES3C28P | Keeps display driver, touch, Wi-Fi, NTP clock, and NVS storage behind board-specific code. |
+| Mac menu bar (`menubar/`) | Native Cocoa (`NSStatusItem` + `NSPopover`) Objective-C++ app (`Emerald.app`) | Lives in the macOS menu bar with no Dock icon, zero Electron/SDL2, and 0% idle CPU while hidden. |
+| Device (`firmware/`) | ESP-IDF 5.4 for the DIYMORE ES3C28P | Keeps display driver, touch, Wi-Fi, NTP clock, and NVS storage behind board-specific code. |
 
 The shared screen accepts a local clock (`set_local_minutes`), a saved name
 (`show_name`), touch input (`tap` → `Action::Pet` / `Action::Reload`), and
