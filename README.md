@@ -1,6 +1,15 @@
 # emerald
 
+[![CI](https://github.com/betothewizard/emerald/actions/workflows/ci.yml/badge.svg)](https://github.com/betothewizard/emerald/actions/workflows/ci.yml)
+![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go&logoColor=white)
+![LVGL](https://img.shields.io/badge/C%2B%2B17%20%2F%20LVGL-9.2-10bb87?style=flat)
+![Target](https://img.shields.io/badge/target-macOS%20%2B%20ESP32--S3-6c5ce7?style=flat)
+
 *a little pixel soul for your desk.*
+
+<p align="center">
+  <img src="docs/screenshots/emerald.png" alt="emerald live desktop simulator showing Mầm lá and live Codex, Claude, and Antigravity quotas" width="480" />
+</p>
 
 meet emerald, a tiny desk pet that keeps you company while you code,
 watches the sky shift from dawn to midnight, and silently judges your
@@ -23,6 +32,10 @@ give it your own name — it saves locally and sticks across restarts.
 the sky behind your pet automatically follows your local clock through
 **dawn**, **day** (with soft clouds), **sunset**, and **night** (with a
 crescent moon and stars).
+
+<p align="center">
+  <img src="docs/screenshots/skies.png" alt="emerald dynamic skies across dawn, day, sunset, and night" width="640" />
+</p>
 
 ## first trick
 
