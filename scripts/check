@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/bin:$PATH"
+mkdir -p build
+(
+  cd companion
+  unformatted=$(gofmt -l .)
+  if [[ -n "$unformatted" ]]; then
+    echo "Run gofmt on $unformatted" >&2
+    exit 1
+  fi
+  go vet ./...
+  go test ./...
+  go build -o ../build/emerald ./cmd/emerald
+)
+./build/emerald --version | grep -E '^emerald .+'
+status=0
+./build/emerald invalid-command 2>/dev/null || status=$?
+if [[ $status != 2 ]]; then
+  echo "Expected exit code 2 for an unknown command, got $status" >&2
+  exit 1
+fi
+clang-format --dry-run --Werror display/*.cpp display/*.hpp
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error

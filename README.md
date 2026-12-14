@@ -53,6 +53,22 @@ core features. no emerald account or subscription required.
 
 curious how the pet works? [read the architecture proposal](docs/architecture.md).
 
+## developer setup
+
+with Go 1.26.2+, a C++17 compiler and Python 3 installed, run these
+commands from the repo root. the local tool environment keeps CMake and
+clang-format out of your system packages.
+
+```sh
+python3 -m venv .tools
+.tools/bin/pip install 'cmake>=3.22,<4' clang-format==18.1.8
+git config --local core.hooksPath .githooks
+./scripts/check
+```
+
+this builds the companion CLI and checks the shared display defaults.
+try `./build/emerald --version`. the simulator and board build are still ahead.
+
 ## acknowledgements
 
 inspired by [ClawTicker](https://github.com/nateQQ/clawticker) by Nate.

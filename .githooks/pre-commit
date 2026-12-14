@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$PWD/.tools/bin:$PATH"
+git diff --cached --check
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *.go) formatter=gofmt ;;
+    *.cpp|*.hpp|*.h|*.c) formatter=clang-format ;;
+    *) continue ;;
+  esac
+  if [[ -L "$file" ]] || ! git diff --quiet -- "$file"; then
+    echo "Cannot autoformat a symlink or partially staged file: $file" >&2
+    exit 1
+  fi
+  case "$formatter" in
+    gofmt) gofmt -w "./$file" ;;
+    clang-format) clang-format -i "./$file" ;;
+  esac
+  git add -- "$file"
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
