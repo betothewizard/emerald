@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+subcmd="${1:-build}"
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+if command -v idf.py >/dev/null 2>&1; then
+  cd firmware
+  exec idf.py "$subcmd" "$@"
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  if [[ "$subcmd" == "flash" || "$subcmd" == "monitor" ]]; then
+    echo "Flash/monitor over USB requires local ESP-IDF (idf.py) or esptool.py on macOS." >&2
+    exit 1
+  fi
+  exec docker run --rm \
+    -v "$PWD:/project" \
+    -w /project/firmware \
+    espressif/idf:v5.4 \
+    idf.py "$subcmd" "$@"
+fi
+
+echo "Install ESP-IDF (idf.py) or Docker to build the ESP32-S3 firmware." >&2
+exit 1

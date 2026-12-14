@@ -1,5 +1,10 @@
 /build/
 /.tools/
+/firmware/build/
+/firmware/managed_components/
+/firmware/dependencies.lock
+/firmware/sdkconfig
+/firmware/sdkconfig.old
 .env
 .env.*
 !.env.example

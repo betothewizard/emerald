@@ -1,0 +1,47 @@
+menu "Emerald Configuration"
+
+    config EMERALD_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            2.4 GHz Wi-Fi network name. Leave empty to run emerald offline as a standalone desk pet.
+
+    config EMERALD_WIFI_PASSWORD
+        string "Wi-Fi Password"
+        default ""
+        help
+            Wi-Fi passphrase for EMERALD_WIFI_SSID.
+
+    config EMERALD_COMPANION_URL
+        string "Companion Base URL"
+        default ""
+        help
+            Base URL of the Go companion server on your Mac, e.g. http://192.168.1.10:8787 or https://192.168.1.10:8787.
+
+    config EMERALD_DEVICE_TOKEN
+        string "Companion Bearer Token (optional)"
+        default ""
+        help
+            Optional Bearer token sent in the Authorization header to the companion server.
+
+    config EMERALD_POLL_INTERVAL_SEC
+        int "Usage Poll Interval (seconds)"
+        range 5 300
+        default 15
+        help
+            How often the board polls GET /v1/usage from the companion's in-memory cache.
+
+    config EMERALD_TIMEZONE
+        string "POSIX Timezone"
+        default "ICT-7"
+        help
+            POSIX TZ string used for the dynamic time-of-day sky (e.g. ICT-7 for Vietnam UTC+7, PST8PDT for US Pacific).
+
+    config EMERALD_BACKLIGHT_LEVEL
+        int "Backlight Brightness (0-255)"
+        range 16 255
+        default 200
+        help
+            Initial PWM duty for the 2.8-inch IPS backlight on GPIO 45.
+
+endmenu

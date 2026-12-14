@@ -21,3 +21,15 @@ jobs:
       - run: scripts/check
       - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: SDL_VIDEODRIVER=dummy ./scripts/simulator --test
+
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: espressif/idf:v5.4
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd firmware
+          idf.py set-target esp32s3
+          idf.py build
