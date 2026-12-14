@@ -1,0 +1,135 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/betothewizard/emerald/companion/internal/codex"
+	"github.com/betothewizard/emerald/companion/internal/usage"
+)
+
+type stubReader struct {
+	snap usage.Snapshot
+	err  error
+}
+
+func (s stubReader) ReadUsage(context.Context) (usage.Snapshot, error) {
+	return s.snap, s.err
+}
+
+func intPtr(v int) *int       { return &v }
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestRunVersionAndUnknownCommand(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := cliDeps{stdout: &out, stderr: &errBuf, now: time.Now, loc: time.UTC}
+
+	if code := run([]string{"--version"}, deps); code != 0 {
+		t.Fatalf("--version exit = %d, want 0", code)
+	}
+	if !strings.HasPrefix(out.String(), "emerald ") {
+		t.Fatalf("unexpected version output: %q", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"invalid-command"}, deps); code != 2 {
+		t.Fatalf("invalid-command exit = %d, want 2", code)
+	}
+}
+
+func TestRunUsageCodexTextAndJSON(t *testing.T) {
+	now := time.Unix(1800000100, 0).UTC()
+	sample := usage.Snapshot{
+		Version:    usage.SchemaVersion,
+		ObservedAt: int64Ptr(1800000000),
+		Source:     usage.SourceOK,
+		Primary: &usage.Window{
+			UsedPercent:        25,
+			WindowDurationMins: intPtr(300),
+			ResetsAt:           int64Ptr(1800003600),
+		},
+		Secondary: &usage.Window{
+			UsedPercent:        0,
+			WindowDurationMins: intPtr(10080),
+			ResetsAt:           int64Ptr(1800500000),
+		},
+	}
+
+	t.Run("human readable output", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:      &out,
+			stderr:      &errBuf,
+			codexReader: stubReader{snap: sample},
+			now:         func() time.Time { return now },
+			loc:         time.UTC,
+		}
+		if code := run([]string{"usage", "codex"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		text := out.String()
+		for _, want := range []string{"codex (ok)", "primary (5h):", "25% used", "secondary (7d):", "0% used"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("output missing %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("json output flag after provider", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:      &out,
+			stderr:      &errBuf,
+			codexReader: stubReader{snap: sample},
+			now:         func() time.Time { return now },
+			loc:         time.UTC,
+		}
+		if code := run([]string{"usage", "codex", "--json"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		decoded, err := usage.Decode(bytes.TrimSpace(out.Bytes()))
+		if err != nil {
+			t.Fatalf("Decode output failed: %v\nraw: %s", err, out.String())
+		}
+		if decoded.Primary == nil || decoded.Primary.UsedPercent != 25 {
+			t.Fatalf("decoded primary = %+v, want 25", decoded.Primary)
+		}
+	})
+
+	t.Run("signed out error emits unavailable json", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:      &out,
+			stderr:      &errBuf,
+			codexReader: stubReader{err: codex.ErrNotSignedIn},
+			now:         func() time.Time { return now },
+			loc:         time.UTC,
+		}
+		if code := run([]string{"usage", "--json", "codex"}, deps); code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "codex login") {
+			t.Fatalf("expected signed-out guidance on stderr, got %q", errBuf.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &payload); err != nil {
+			t.Fatalf("expected valid unavailable JSON on stdout, got %q (%v)", out.String(), err)
+		}
+		if payload["source"] != usage.SourceUnavailable {
+			t.Fatalf("source = %v, want unavailable", payload["source"])
+		}
+	})
+
+	t.Run("unsupported provider returns exit 2", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{stdout: &out, stderr: &errBuf, codexReader: stubReader{}, now: time.Now, loc: time.UTC}
+		if code := run([]string{"usage", "claude"}, deps); code != 2 {
+			t.Fatalf("exit = %d, want 2", code)
+		}
+	})
+}
