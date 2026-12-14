@@ -22,13 +22,24 @@ type Window struct {
 	ResetsAt           *int64  `json:"resetsAt"`
 }
 
+// NamedWindow holds an additional labeled quota window for providers that meter
+// multiple independent pools (e.g. Antigravity's separate Claude & GPT pool).
+type NamedWindow struct {
+	ID                 string  `json:"id"`
+	Label              string  `json:"label"`
+	UsedPercent        float64 `json:"usedPercent"`
+	WindowDurationMins *int    `json:"windowDurationMins"`
+	ResetsAt           *int64  `json:"resetsAt"`
+}
+
 // Snapshot is the allowlisted v1 usage payload shared between companion and displays.
 type Snapshot struct {
-	Version    int     `json:"version"`
-	ObservedAt *int64  `json:"observedAt"`
-	Source     string  `json:"source"`
-	Primary    *Window `json:"primary"`
-	Secondary  *Window `json:"secondary"`
+	Version    int           `json:"version"`
+	ObservedAt *int64        `json:"observedAt"`
+	Source     string        `json:"source"`
+	Primary    *Window       `json:"primary"`
+	Secondary  *Window       `json:"secondary"`
+	Extra      []NamedWindow `json:"extra,omitempty"`
 }
 
 // Unavailable returns a v1 unavailable snapshot with no prior reading.
@@ -61,6 +72,22 @@ func (s Snapshot) Validate() error {
 	}
 	if err := validateWindow("secondary", s.Secondary); err != nil {
 		return err
+	}
+	for i, extra := range s.Extra {
+		if strings.TrimSpace(extra.ID) == "" {
+			return fmt.Errorf("extra[%d] missing id", i)
+		}
+		if strings.TrimSpace(extra.Label) == "" {
+			return fmt.Errorf("extra[%d] missing label", i)
+		}
+		w := &Window{
+			UsedPercent:        extra.UsedPercent,
+			WindowDurationMins: extra.WindowDurationMins,
+			ResetsAt:           extra.ResetsAt,
+		}
+		if err := validateWindow(fmt.Sprintf("extra[%s]", extra.ID), w); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -125,8 +152,16 @@ func FormatText(provider string, s Snapshot, now time.Time, loc *time.Location) 
 	fmt.Fprintf(&b, "%s (%s)\n", provider, s.Source)
 	formatWindowLine(&b, "primary", s.Primary, s.ObservedAt, now, loc)
 	formatWindowLine(&b, "secondary", s.Secondary, s.ObservedAt, now, loc)
+	for _, extra := range s.Extra {
+		w := &Window{
+			UsedPercent:        extra.UsedPercent,
+			WindowDurationMins: extra.WindowDurationMins,
+			ResetsAt:           extra.ResetsAt,
+		}
+		formatWindowLine(&b, extra.Label, w, s.ObservedAt, now, loc)
+	}
 	if s.ObservedAt != nil && *s.ObservedAt > 0 {
-		fmt.Fprintf(&b, "  %-16s %s\n", "updated:", time.Unix(*s.ObservedAt, 0).In(loc).Format("2006-01-02 15:04:05 MST"))
+		fmt.Fprintf(&b, "  %-20s %s\n", "updated:", time.Unix(*s.ObservedAt, 0).In(loc).Format("2006-01-02 15:04:05 MST"))
 	}
 	return b.String()
 }
@@ -139,20 +174,20 @@ func formatWindowLine(b *strings.Builder, fallbackLabel string, w *Window, obser
 		}
 	}
 	if w == nil {
-		fmt.Fprintf(b, "  %-16s -\n", label+":")
+		fmt.Fprintf(b, "  %-20s -\n", label+":")
 		return
 	}
 	if w.ResetsAt != nil && *w.ResetsAt <= now.Unix() && (observedAt == nil || *observedAt < *w.ResetsAt) {
-		fmt.Fprintf(b, "  %-16s awaiting data\n", label+":")
+		fmt.Fprintf(b, "  %-20s awaiting data\n", label+":")
 		return
 	}
 	pct := formatPercent(w.UsedPercent)
 	if w.ResetsAt != nil {
 		resetText := time.Unix(*w.ResetsAt, 0).In(loc).Format("2006-01-02 15:04 MST")
-		fmt.Fprintf(b, "  %-16s %s used (resets %s)\n", label+":", pct, resetText)
+		fmt.Fprintf(b, "  %-20s %s used (resets %s)\n", label+":", pct, resetText)
 		return
 	}
-	fmt.Fprintf(b, "  %-16s %s used\n", label+":", pct)
+	fmt.Fprintf(b, "  %-20s %s used\n", label+":", pct)
 }
 
 func formatPercent(v float64) string {

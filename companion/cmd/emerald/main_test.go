@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/betothewizard/emerald/companion/internal/antigravity"
 	"github.com/betothewizard/emerald/companion/internal/codex"
 	"github.com/betothewizard/emerald/companion/internal/usage"
 )
@@ -130,6 +131,91 @@ func TestRunUsageCodexTextAndJSON(t *testing.T) {
 		deps := cliDeps{stdout: &out, stderr: &errBuf, codexReader: stubReader{}, now: time.Now, loc: time.UTC}
 		if code := run([]string{"usage", "claude"}, deps); code != 2 {
 			t.Fatalf("exit = %d, want 2", code)
+		}
+	})
+}
+
+func TestRunUsageAntigravityTextJSONAndErrors(t *testing.T) {
+	now := time.Unix(1800000100, 0).UTC()
+	sample := usage.Snapshot{
+		Version:    usage.SchemaVersion,
+		ObservedAt: int64Ptr(1800000000),
+		Source:     usage.SourceOK,
+		Primary: &usage.Window{
+			UsedPercent:        1,
+			WindowDurationMins: intPtr(300),
+			ResetsAt:           int64Ptr(1800003600),
+		},
+		Secondary: &usage.Window{
+			UsedPercent:        30.2,
+			WindowDurationMins: intPtr(10080),
+			ResetsAt:           int64Ptr(1800500000),
+		},
+		Extra: []usage.NamedWindow{
+			{
+				ID:                 "3p-5h",
+				Label:              "Claude/GPT",
+				UsedPercent:        0,
+				WindowDurationMins: intPtr(300),
+			},
+		},
+	}
+
+	t.Run("antigravity alias agy prints text", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:            &out,
+			stderr:            &errBuf,
+			antigravityReader: stubReader{snap: sample},
+			now:               func() time.Time { return now },
+			loc:               time.UTC,
+		}
+		if code := run([]string{"usage", "agy"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		text := out.String()
+		for _, want := range []string{"antigravity (ok)", "primary (5h):", "1% used", "secondary (7d):", "30.2% used", "Claude/GPT (5h):", "0% used"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("output missing %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("antigravity json output", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:            &out,
+			stderr:            &errBuf,
+			antigravityReader: stubReader{snap: sample},
+			now:               func() time.Time { return now },
+			loc:               time.UTC,
+		}
+		if code := run([]string{"usage", "antigravity", "--json"}, deps); code != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, errBuf.String())
+		}
+		decoded, err := usage.Decode(bytes.TrimSpace(out.Bytes()))
+		if err != nil {
+			t.Fatalf("Decode output failed: %v", err)
+		}
+		if len(decoded.Extra) != 1 || decoded.Extra[0].ID != "3p-5h" {
+			t.Fatalf("unexpected decoded extra: %+v", decoded.Extra)
+		}
+	})
+
+	t.Run("antigravity signed out error", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		deps := cliDeps{
+			stdout:            &out,
+			stderr:            &errBuf,
+			antigravityReader: stubReader{err: antigravity.ErrNotSignedIn},
+			now:               func() time.Time { return now },
+			loc:               time.UTC,
+		}
+		if code := run([]string{"usage", "antigravity"}, deps); code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "agy login") {
+			t.Fatalf("expected agy login guidance on stderr, got %q", errBuf.String())
 		}
 	})
 }

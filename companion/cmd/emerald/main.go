@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/betothewizard/emerald/companion/internal/antigravity"
 	"github.com/betothewizard/emerald/companion/internal/codex"
 	"github.com/betothewizard/emerald/companion/internal/usage"
 )
@@ -20,11 +21,12 @@ type usageReader interface {
 }
 
 type cliDeps struct {
-	stdout      io.Writer
-	stderr      io.Writer
-	codexReader usageReader
-	now         func() time.Time
-	loc         *time.Location
+	stdout            io.Writer
+	stderr            io.Writer
+	codexReader       usageReader
+	antigravityReader usageReader
+	now               func() time.Time
+	loc               *time.Location
 }
 
 func main() {
@@ -34,8 +36,9 @@ func main() {
 		codexReader: codex.Client{
 			ClientVersion: buildVersion(),
 		},
-		now: time.Now,
-		loc: time.Local,
+		antigravityReader: antigravity.Client{},
+		now:               time.Now,
+		loc:               time.Local,
 	}
 	os.Exit(run(os.Args[1:], deps))
 }
@@ -117,11 +120,20 @@ func runUsage(args []string, deps cliDeps) int {
 		return 2
 	}
 
-	if provider != "codex" {
+	var canonical string
+	var reader usageReader
+	switch strings.ToLower(provider) {
+	case "codex":
+		canonical = "codex"
+		reader = deps.codexReader
+	case "antigravity", "agy":
+		canonical = "antigravity"
+		reader = deps.antigravityReader
+	default:
 		if provider == "" {
-			fmt.Fprintln(deps.stderr, "missing provider (supported: codex)")
+			fmt.Fprintln(deps.stderr, "missing provider (supported: codex, antigravity)")
 		} else {
-			fmt.Fprintf(deps.stderr, "unsupported provider %q (supported: codex)\n", provider)
+			fmt.Fprintf(deps.stderr, "unsupported provider %q (supported: codex, antigravity)\n", provider)
 		}
 		printUsageHelp(deps.stderr)
 		return 2
@@ -134,14 +146,14 @@ func runUsage(args []string, deps cliDeps) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	snap, err := deps.codexReader.ReadUsage(ctx)
+	snap, err := reader.ReadUsage(ctx)
 	if err != nil {
 		if *asJSON {
 			if encoded, encErr := usage.Encode(usage.Unavailable()); encErr == nil {
 				fmt.Fprintln(deps.stdout, string(encoded))
 			}
 		}
-		fmt.Fprintln(deps.stderr, formatProviderError(err))
+		fmt.Fprintln(deps.stderr, formatProviderError(canonical, err))
 		return 1
 	}
 
@@ -155,27 +167,33 @@ func runUsage(args []string, deps cliDeps) int {
 		return 0
 	}
 
-	fmt.Fprint(deps.stdout, usage.FormatText("codex", snap, deps.now(), deps.loc))
+	fmt.Fprint(deps.stdout, usage.FormatText(canonical, snap, deps.now(), deps.loc))
 	return 0
 }
 
-func formatProviderError(err error) string {
+func formatProviderError(provider string, err error) string {
 	switch {
 	case errors.Is(err, codex.ErrNotInstalled):
 		return "codex: CLI not found in PATH"
 	case errors.Is(err, codex.ErrNotSignedIn):
 		return "codex: not signed in (run `codex login` first)"
+	case errors.Is(err, antigravity.ErrNotInstalled):
+		return "antigravity: agy CLI not found in PATH"
+	case errors.Is(err, antigravity.ErrNotSignedIn):
+		return "antigravity: not signed in (run `agy login` first)"
+	case errors.Is(err, antigravity.ErrUnsupportedVersion):
+		return "antigravity: agy CLI is too old; update to 1.5.22+ for `agy usage`"
 	default:
-		return fmt.Sprintf("codex: %v", err)
+		return fmt.Sprintf("%s: %v", provider, err)
 	}
 }
 
 func printRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  emerald --version")
-	fmt.Fprintln(w, "  emerald usage codex [--json] [--timeout 15s]")
+	fmt.Fprintln(w, "  emerald usage <codex|antigravity> [--json] [--timeout 15s]")
 }
 
 func printUsageHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: emerald usage codex [--json] [--timeout 15s]")
+	fmt.Fprintln(w, "Usage: emerald usage <codex|antigravity> [--json] [--timeout 15s]")
 }
