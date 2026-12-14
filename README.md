@@ -1,51 +1,56 @@
-# Emerald
+# emerald
 
-A DIY desk display for developers who use AI coding tools.
+*a little pixel soul for your desk.*
 
-Emerald will show how much of your coding quota you've used and when it
-resets. The idea is to glance at the display between tasks without leaving
-your editor.
+meet emerald, a tiny desk pet that keeps you company while you code,
+naps when you're away, and silently judges your “one last commit” at 3 am.
 
-**Status** — Design stage. The simulator and firmware are planned. There
-is no build to install yet.
+pick a name, change the look, teach your little buddy new tricks.
 
-## Build it yourself
+your pet, your rules. 💚
 
-The goal is an open-source project you can try before buying hardware.
+**still cooking.** we’re designing emerald as an open-source DIY project.
+there’s no simulator or firmware to install yet.
 
-- **On your Mac** — Run a 320 × 240 simulator with sample readings, then
-  connect it to local usage data.
-- **On your desk** — Flash the firmware to a DIYMORE ES3C28P, power it over
-  USB-C and connect it to the Mac over local Wi-Fi. The first build needs
-  no battery, speaker or enclosure.
-- **Make it yours** — Change the layout in the simulator and use the same
-  screen on the device. New data sources should work without rewriting
-  the display.
+## say hi
 
-A future preassembled edition would offer the same core features as the
-DIY build. Neither should require an Emerald account or subscription.
+on first boot, your pet will greet you with “hi, i’m emerald!”
+keep the name or pick your own. you can rename your pet anytime in settings.
 
-## First milestone
+## first trick
 
-Start with one Codex account on macOS and one screen. The simulator is the
-first checkpoint. The milestone is complete when the same view also works
-on the 2.8-inch touchscreen.
+you’re mid-refactor. do you have enough Codex quota left to finish?
+a glance at emerald will tell you how much you’ve used and when each
+limit resets, all without leaving your editor.
 
-| Situation | What the display should show |
+we’ll start with one Codex account on macOS. here’s how the first screen
+should behave, even when the data gets weird.
+
+| what’s happening | what you’ll see |
 | --- | --- |
-| Current reading | Percentage used for each reported limit, its next reset in local date and time, and the last update time |
-| Genuine zero | 0% used |
-| Missing limit | A dash for that limit, leaving any other reading visible |
-| Connection lost | Last known values marked offline with their timestamp |
-| Reset passed without a new reading | Awaiting data for that limit until a fresh reading arrives |
+| fresh reading | percentage used for each limit, local reset date and time, and last update time |
+| no usage yet | 0% used |
+| one limit is missing | a dash for that limit, with the other reading still visible |
+| connection lost | last known values marked offline, with a timestamp |
+| reset time passed without a fresh reading | “awaiting data” for that limit until a new reading arrives |
 
-The companion processes session data on the Mac. Only usage figures, timing
-and connection status belong on the device. Prompts, session files and
-credentials stay off the display and out of its network payload.
+your Mac will process session data locally. only usage figures, timing and
+connection status will travel to the device. prompts, session files and
+credentials stay on your Mac.
 
-Claude support, agent alerts and a pixel companion can follow once the
-usage screen is reliable.
+## build your own
 
-## Acknowledgements
+1. **try the simulator on your Mac.** the 320 × 240 simulator will let you meet your
+   pet with sample data before you buy hardware or connect a Codex account.
+2. **make room on your desk.** the first hardware target is a DIYMORE ES3C28P
+   with a 2.8-inch touchscreen, USB-C power and local Wi-Fi. the first
+   milestone is the same pet and usage screen running on both displays.
+3. **teach your pet new tricks.** we’d love to see custom outfits, Claude usage
+   and a tiny victory dance when your agent finishes a task.
 
-Inspired by [ClawTicker](https://github.com/nateQQ/clawticker) by Nate.
+the DIY build and any future preassembled edition should share the same
+core features. no emerald account or subscription required.
+
+## acknowledgements
+
+inspired by [ClawTicker](https://github.com/nateQQ/clawticker) by Nate.
