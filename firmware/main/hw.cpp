@@ -71,9 +71,8 @@ bool init_display() {
   io_cfg.trans_queue_depth = 10;
   io_cfg.lcd_cmd_bits = 8;
   io_cfg.lcd_param_bits = 8;
-  if (esp_lcd_new_panel_io_spi(
-          reinterpret_cast<esp_lcd_spi_bus_handle_t>(kLcdHost), &io_cfg,
-          &io_handle) != ESP_OK) {
+  if (esp_lcd_new_panel_io_spi(static_cast<esp_lcd_spi_bus_handle_t>(kLcdHost),
+                               &io_cfg, &io_handle) != ESP_OK) {
     ESP_LOGE(kTag, "LCD panel IO init failed");
     return false;
   }
