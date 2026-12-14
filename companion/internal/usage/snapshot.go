@@ -42,6 +42,12 @@ type Snapshot struct {
 	Extra      []NamedWindow `json:"extra,omitempty"`
 }
 
+// Bundle wraps allowlisted provider snapshots for the companion HTTP API.
+type Bundle struct {
+	Version   int                 `json:"version"`
+	Providers map[string]Snapshot `json:"providers"`
+}
+
 // Unavailable returns a v1 unavailable snapshot with no prior reading.
 func Unavailable() Snapshot {
 	return Snapshot{
@@ -114,6 +120,19 @@ func Encode(s Snapshot) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(s)
+}
+
+// EncodeBundle validates every snapshot in b and marshals it to canonical JSON.
+func EncodeBundle(b Bundle) ([]byte, error) {
+	if b.Version != SchemaVersion {
+		return nil, fmt.Errorf("unsupported usage bundle version: %d", b.Version)
+	}
+	for name, snap := range b.Providers {
+		if err := snap.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return json.Marshal(b)
 }
 
 // Decode parses and validates a v1 snapshot.

@@ -2,6 +2,49 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.tools/bin:$PATH"
+
+offline=false
+companion_addr="127.0.0.1:8787"
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    --test|--demo) offline=true ;;
+    --companion)
+      if ((i + 1 < ${#args[@]})); then
+        companion_addr="${args[$((i + 1))]}"
+      fi
+      ;;
+  esac
+done
+
 cmake -S . -B build/sim -DEMERALD_SIMULATOR=ON -DBUILD_TESTING=ON
 cmake --build build/sim --parallel 6
-exec build/sim/simulator/emerald-sim "$@"
+
+if [[ "$offline" == true ]]; then
+  exec build/sim/simulator/emerald-sim "$@"
+fi
+
+# Start the local Go companion automatically if nothing is listening on the loopback address.
+companion_pid=""
+cleanup() {
+  if [[ -n "$companion_pid" ]]; then
+    kill "$companion_pid" 2>/dev/null || true
+    wait "$companion_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+if ! curl -fsS --max-time 1 "http://${companion_addr}/v1/health" >/dev/null 2>&1; then
+  mkdir -p build
+  (cd companion && go build -o ../build/emerald ./cmd/emerald)
+  ./build/emerald serve --addr "$companion_addr" &
+  companion_pid=$!
+  for _ in $(seq 1 20); do
+    if curl -fsS --max-time 1 "http://${companion_addr}/v1/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
+fi
+
+build/sim/simulator/emerald-sim "$@"

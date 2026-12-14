@@ -1,4 +1,5 @@
 find_package(SDL2 CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 include(FetchContent)
 if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
@@ -13,7 +14,7 @@ FetchContent_Declare(lvgl
 FetchContent_MakeAvailable(lvgl)
 
 add_executable(emerald-sim main.cpp ../display/scene.cpp)
-target_link_libraries(emerald-sim PRIVATE emerald_display lvgl::lvgl SDL2::SDL2)
+target_link_libraries(emerald-sim PRIVATE emerald_display lvgl::lvgl SDL2::SDL2 Threads::Threads)
 if(BUILD_TESTING)
   add_test(NAME simulator COMMAND emerald-sim --test)
   set_tests_properties(simulator PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")

@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/betothewizard/emerald/companion/internal/antigravity"
 	"github.com/betothewizard/emerald/companion/internal/claude"
 	"github.com/betothewizard/emerald/companion/internal/codex"
+	"github.com/betothewizard/emerald/companion/internal/server"
 	"github.com/betothewizard/emerald/companion/internal/usage"
 )
 
@@ -62,6 +65,8 @@ func run(args []string, deps cliDeps) int {
 	switch args[0] {
 	case "usage":
 		return runUsage(args[1:], deps)
+	case "serve":
+		return runServe(args[1:], deps)
 	case "-h", "--help", "help":
 		printRootUsage(deps.stdout)
 		return 0
@@ -200,10 +205,58 @@ func formatProviderError(provider string, err error) string {
 	}
 }
 
+func runServe(args []string, deps cliDeps) int {
+	fs := flag.NewFlagSet("emerald serve", flag.ContinueOnError)
+	fs.SetOutput(deps.stderr)
+	addr := fs.String("addr", "127.0.0.1:8787", "loopback address to listen on")
+	refresh := fs.Duration("refresh", 60*time.Second, "background refresh interval")
+	timeout := fs.Duration("timeout", 15*time.Second, "per-provider timeout")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(deps.stderr, "unexpected arguments for serve")
+		return 2
+	}
+	if err := server.ValidateLoopbackAddr(*addr); err != nil {
+		fmt.Fprintln(deps.stderr, err)
+		return 2
+	}
+	if *refresh <= 0 || *timeout <= 0 {
+		fmt.Fprintln(deps.stderr, "refresh and timeout must be positive")
+		return 2
+	}
+
+	svc := server.New(server.Config{
+		Readers: map[string]server.Reader{
+			"codex":       deps.codexReader,
+			"claude":      deps.claudeReader,
+			"antigravity": deps.antigravityReader,
+		},
+		RefreshInterval: *refresh,
+		ProviderTimeout: *timeout,
+		Now:             deps.now,
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Fprintf(deps.stderr, "emerald companion listening on http://%s\n", *addr)
+	if err := svc.ListenAndServe(ctx, *addr); err != nil {
+		fmt.Fprintf(deps.stderr, "emerald serve: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 func printRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  emerald --version")
 	fmt.Fprintln(w, "  emerald usage <codex|claude|antigravity> [--json] [--timeout 15s]")
+	fmt.Fprintln(w, "  emerald serve [--addr 127.0.0.1:8787] [--refresh 60s] [--timeout 15s]")
 }
 
 func printUsageHelp(w io.Writer) {
