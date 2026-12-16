@@ -359,14 +359,51 @@ int run_headless_test() {
   CGColorSpaceRelease(cs);
 }
 
-- (void)mouseDown:(NSEvent *)event {
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea *area in self.trackingAreas)
+    if (area.owner == self)
+      [self removeTrackingArea:area];
+  [self addTrackingArea:[[NSTrackingArea alloc]
+                            initWithRect:NSZeroRect
+                                 options:NSTrackingMouseMoved |
+                                         NSTrackingMouseEnteredAndExited |
+                                         NSTrackingCursorUpdate |
+                                         NSTrackingActiveAlways |
+                                         NSTrackingInVisibleRect
+                                   owner:self
+                                userInfo:nil]];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+  [self mouseMoved:event];
+}
+- (void)cursorUpdate:(NSEvent *)event {
+  [self mouseMoved:event];
+}
+- (void)mouseExited:(NSEvent *)event {
+  emerald::hover(-1, -1, elapsed_ms());
+  [NSCursor.arrowCursor set];
+}
+- (void)mouseMoved:(NSEvent *)event {
+  NSPoint pt = [self scenePoint:event];
+  auto action = emerald::hover(pt.x, pt.y, elapsed_ms());
+  [(action == emerald::Action::None ? NSCursor.arrowCursor
+                                    : NSCursor.pointingHandCursor) set];
+}
+
+- (NSPoint)scenePoint:(NSEvent *)event {
   NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
   if (self.bounds.size.width <= 0 || self.bounds.size.height <= 0)
-    return;
-  int sx = static_cast<int>(pt.x * emerald::width / self.bounds.size.width);
-  int sy = static_cast<int>(pt.y * emerald::height / self.bounds.size.height);
+    return NSMakePoint(-1, -1);
+  return NSMakePoint(pt.x * emerald::width / self.bounds.size.width,
+                     pt.y * emerald::height / self.bounds.size.height);
+}
+
+- (void)mouseDown:(NSEvent *)event {
+  NSPoint pt = [self scenePoint:event];
   if (self.onTap)
-    self.onTap(sx, sy);
+    self.onTap(pt.x, pt.y);
 }
 
 @end
@@ -497,7 +534,12 @@ int run_headless_test() {
     __strong typeof(self) strongSelf = weakSelf;
     if (!strongSelf)
       return;
-    auto action = emerald::tap(x, y, elapsed_ms());
+    auto action = emerald::click(x, y, elapsed_ms());
+    if (action == emerald::Action::Rename) {
+      [strongSelf.popover close];
+      [strongSelf menuRenamePet:nil];
+      return;
+    }
     if (action == emerald::Action::Reload) {
       strongSelf->_poller.trigger_reload();
     }
@@ -652,6 +694,8 @@ int run_headless_test() {
   (void)notification;
   [self.renderTimer invalidate];
   self.renderTimer = nil;
+  emerald::hover(-1, -1, elapsed_ms());
+  [NSCursor.arrowCursor set];
   _poller.set_popover_visible(false);
 }
 

@@ -183,7 +183,7 @@ inline WindowView finalize_window(const RawWindow &raw, int64_t observed_at,
       (observed_at <= 0 || observed_at < raw.resets_at)) {
     return {-2};
   }
-  return {static_cast<int>(std::lround(raw.used_percent))};
+  return {static_cast<int>(std::lround(raw.used_percent)), raw.resets_at};
 }
 
 inline bool parse_provider(Cursor &cur, int64_t now_unix, ProviderUsage &out) {
