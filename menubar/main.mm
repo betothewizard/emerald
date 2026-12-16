@@ -296,6 +296,19 @@ NSImage *make_menubar_icon() {
   return img;
 }
 
+// Scale the same pet for the alert without smoothing the pixel art.
+NSImage *make_rename_icon() {
+  NSImage *pet = make_menubar_icon();
+  return [NSImage imageWithSize:NSMakeSize(64, 64)
+                        flipped:NO
+                 drawingHandler:^BOOL(NSRect bounds) {
+                   NSGraphicsContext.currentContext.imageInterpolation =
+                       NSImageInterpolationNone;
+                   [pet drawInRect:bounds];
+                   return YES;
+                 }];
+}
+
 int run_headless_test() {
   lv_init();
   lv_tick_set_cb(elapsed_ms);
@@ -655,6 +668,7 @@ int run_headless_test() {
 - (void)menuRenamePet:(id)sender {
   (void)sender;
   NSAlert *alert = [[NSAlert alloc] init];
+  alert.icon = make_rename_icon();
   alert.messageText = @"Rename your pet";
   alert.informativeText =
       @"Up to 16 ASCII letters, digits, spaces, hyphens, or underscores.";
