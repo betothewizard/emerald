@@ -17,12 +17,17 @@ bool reload_flash = false;
 bool mounted = false;
 int sky_minutes = 18 * 60 + 15; // Sunset default when host has no clock.
 unsigned last_frame = 0;
+bool reloading = false;
+#ifdef EMERALD_DESKTOP
 DashboardUsage current_usage;
 Action hovered = Action::None;
 int hovered_meter = -1;
 int gaze = 0;
 uint32_t entered_at = 0;
 lv_obj_t *hint = nullptr;
+#else
+constexpr Action hovered = Action::None;
+#endif
 
 struct MeterSlot {
   int bar_x = 0;
@@ -224,8 +229,7 @@ void draw_reload_button(unsigned frame) {
   for (int j = 0; j < btn_h; j++)
     std::copy_n(btn_backdrop[j], btn_w, &pixels[btn_y + j][btn_x]);
 
-  const bool active =
-      current_usage.reloading || reload_flash || hovered == Action::Reload;
+  const bool active = reloading || reload_flash || hovered == Action::Reload;
   const unsigned bg = active ? 0x2f3b5c : 0x262344;
   const unsigned border = active ? 0x7ce8ff : 0x5c5784;
   const unsigned fg = active ? 0x9cf2ff : 0xd9d4ef;
@@ -244,7 +248,7 @@ void draw_reload_button(unsigned frame) {
 
   // 10x10 circular reload arrow centered inside the pill; spins when reloading.
   constexpr int ox = btn_x + 7, oy = btn_y + 5;
-  const int phase = current_usage.reloading ? static_cast<int>(frame % 4) : 0;
+  const int phase = reloading ? static_cast<int>(frame % 4) : 0;
   auto put = [&](int x, int y) {
     int rx = x, ry = y;
     for (int r = 0; r < phase; ++r) {
@@ -276,12 +280,19 @@ void draw_reload_button(unsigned frame) {
   put(8, 5);
 }
 
-void pet(unsigned frame, uint32_t ms) {
-  const bool watching = hovered == Action::Pet && !happy;
-  const auto elapsed = ms - entered_at;
-  const bool blink = !happy && (watching ? elapsed >= 2200 : frame % 37 == 36);
-  const int glance = watching ? gaze : (frame % 48 >= 40 ? 1 : 0);
-  const int sway = watching && elapsed < 375 ? (elapsed < 125 ? -2 : 1) : 0;
+void pet(unsigned frame, [[maybe_unused]] uint32_t ms) {
+  bool blink = !happy && frame % 37 == 36;
+  int glance = frame % 48 >= 40 ? 1 : 0;
+  int sway = 0;
+#ifdef EMERALD_DESKTOP
+  if (hovered == Action::Pet && !happy) {
+    const auto elapsed = ms - entered_at;
+    blink = elapsed >= 2200;
+    glance = gaze;
+    if (elapsed < 375)
+      sway = elapsed < 125 ? -2 : 1;
+  }
+#endif
   for (int j = 0; j < patch_height; j++)
     std::copy_n(backdrop[j], patch_width, &pixels[top + j][left]);
 
@@ -387,6 +398,7 @@ Action touch_target(int x, int y) {
   return Action::None;
 }
 
+#ifdef EMERALD_DESKTOP
 int meter_at(int x, int y) {
   for (int i = 0; i < 6; ++i) {
     const int dx = x - (meters[i].bar_x - 38), dy = y - (meters[i].bar_y - 5);
@@ -442,6 +454,7 @@ void update_hint() {
   lv_obj_align(hint, rename ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT,
                rename ? 10 : -8, 34);
 }
+#endif
 } // namespace
 
 void show_name(const std::string &name) {
@@ -462,9 +475,12 @@ void set_local_minutes(int minutes_since_midnight) {
 }
 
 void update_usage(const DashboardUsage &usage) {
+  reloading = usage.reloading;
+#ifdef EMERALD_DESKTOP
   current_usage = usage;
-  apply_badge(usage);
   update_hint();
+#endif
+  apply_badge(usage);
   draw_meter_value(meters[0], usage.codex.primary, usage.codex.available);
   draw_meter_value(meters[1], usage.codex.secondary, usage.codex.available);
   draw_meter_value(meters[2], usage.claude.primary, usage.claude.available);
@@ -477,6 +493,7 @@ void update_usage(const DashboardUsage &usage) {
   lv_obj_invalidate(canvas);
 }
 
+#ifdef EMERALD_DESKTOP
 Action hover(int x, int y, uint32_t ms) {
   Action target = touch_target(x, y);
   // Keep the larger touch padding on the board. A mouse can aim at the sprite.
@@ -508,6 +525,7 @@ Action click(int x, int y, uint32_t ms) {
     return target;
   return tap(x, y, ms);
 }
+#endif
 
 Action tap(int x, int y, uint32_t ms) {
   const auto target = touch_target(x, y);

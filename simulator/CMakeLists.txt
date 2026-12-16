@@ -14,6 +14,7 @@ FetchContent_Declare(lvgl
 FetchContent_MakeAvailable(lvgl)
 
 add_executable(emerald-sim main.cpp ../display/scene.cpp)
+target_compile_definitions(emerald-sim PRIVATE EMERALD_DESKTOP)
 target_link_libraries(emerald-sim PRIVATE emerald_display lvgl::lvgl SDL2::SDL2 Threads::Threads)
 if(BUILD_TESTING)
   add_test(NAME simulator COMMAND emerald-sim --test)

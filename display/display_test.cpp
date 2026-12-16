@@ -12,6 +12,8 @@ int main() {
     return 1;
   }
 
+  // The default touch build only stores percentages after checking expiry.
+  static_assert(sizeof(emerald::WindowView) == sizeof(int));
   emerald::DashboardUsage u;
   const std::string payload =
       R"({"version":1,"providers":{)"

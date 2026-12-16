@@ -4,8 +4,9 @@ ESP-IDF 5.4 firmware for the **DIYMORE ES3C28P** (ESP32-S3-WROOM N16R8:
 16 MB QIO flash, 8 MB Octal PSRAM, 2.8-inch 320 × 240 ILI9341V IPS panel,
 FT6336G capacitive touch).
 
-It compiles the exact same `display/scene.cpp` and `display/usage_json.hpp`
-used by the macOS desktop simulator.
+The firmware shares the scene and quota parser with the desktop apps.
+Only the simulator and macOS menu bar define `EMERALD_DESKTOP` for mouse
+input and tooltips. The board checks quota expiry before discarding reset times.
 
 ## pinout (`main/pins.hpp`)
 
