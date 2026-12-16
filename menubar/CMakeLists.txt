@@ -18,6 +18,7 @@ endif()
 add_executable(emerald-menubar main.mm ../display/scene.cpp)
 target_include_directories(emerald-menubar PRIVATE ../simulator)
 target_compile_options(emerald-menubar PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+target_compile_definitions(emerald-menubar PRIVATE EMERALD_DESKTOP)
 target_link_libraries(emerald-menubar PRIVATE emerald_display lvgl::lvgl Threads::Threads "-framework Cocoa")
 
 if(BUILD_TESTING)
