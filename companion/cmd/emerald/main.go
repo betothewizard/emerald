@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/betothewizard/emerald/companion/internal/activity"
 	"github.com/betothewizard/emerald/companion/internal/antigravity"
 	"github.com/betothewizard/emerald/companion/internal/claude"
 	"github.com/betothewizard/emerald/companion/internal/codex"
@@ -64,6 +65,11 @@ func run(args []string, deps cliDeps) int {
 	}
 
 	switch args[0] {
+	case "activity":
+		if err := activity.Run(os.Stdin, deps.stdout); err != nil {
+			return 1
+		}
+		return 0
 	case "usage":
 		return runUsage(args[1:], deps)
 	case "serve":

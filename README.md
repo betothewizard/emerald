@@ -48,13 +48,26 @@ Skill files live in [`.agents/skills/custom-pet/SKILL.md`](.agents/skills/custom
 
 ## macOS Menu Bar App
 
-Build and launch `build/Emerald.app` (native Cocoa menu bar popover, no Dock icon, companion bundled):
+![Expanded notch with demo threads and remaining quotas](docs/screenshots/notch.png)
+
+Build and launch `build/Emerald.app` with the bundled companion. On a MacBook with a notch, emerald sits beside the camera, even when an external display is primary. Other displays use the menu bar icon.
 
 ```sh
 ./scripts/menubar
 ```
 
-- **Left-click** — Toggle the 320×240 popover.
+- **Hover** — The shadow appears immediately. Hover for 300 ms to open the garden, or click to open it right away.
+- **Click** — Open the garden. Click the pet for a heart, its name to rename it, or ↻ to refresh.
+- **Quota** — See the percentage left for each provider’s 5h and weekly quotas. Hover over a bar for its reset time.
+- **Threads** — Hover for the full title. Click the list to cycle through pages of three. Standalone sessions show their CLI name.
+- **Move away** — The garden closes after 100 ms. Press Esc or click outside to close it immediately.
+- **Right-click → Integrations** — Toggle [T3 Code activity](docs/agent-signals.md) or add [CLI hooks](docs/cli-chime.md). In Codex, trust the emerald hooks in `/hooks`.
+- **Sound Effects** — Mute all chimes without removing hooks.
+- **Right-click → Preview Coding** — Try the headphones and activity bars.
+
+Use `./scripts/menubar --menu-bar` for the original 320×240 popover.
+
+- **Left-click the menu bar icon** — Toggle the popover.
 - **Right-click** — Reload, preview sky, rename pet, or quit.
 - Move `build/Emerald.app` to `/Applications` to keep it installed.
 
