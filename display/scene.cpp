@@ -3,6 +3,7 @@
 #include "pet_sprite.hpp"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <lvgl.h>
 
 namespace emerald {
@@ -17,6 +18,11 @@ bool mounted = false;
 int sky_minutes = 18 * 60 + 15; // Sunset default when host has no clock.
 unsigned last_frame = 0;
 DashboardUsage current_usage;
+Action hovered = Action::None;
+int hovered_meter = -1;
+int gaze = 0;
+uint32_t entered_at = 0;
+lv_obj_t *hint = nullptr;
 
 struct MeterSlot {
   int bar_x = 0;
@@ -218,7 +224,8 @@ void draw_reload_button(unsigned frame) {
   for (int j = 0; j < btn_h; j++)
     std::copy_n(btn_backdrop[j], btn_w, &pixels[btn_y + j][btn_x]);
 
-  const bool active = current_usage.reloading || reload_flash;
+  const bool active =
+      current_usage.reloading || reload_flash || hovered == Action::Reload;
   const unsigned bg = active ? 0x2f3b5c : 0x262344;
   const unsigned border = active ? 0x7ce8ff : 0x5c5784;
   const unsigned fg = active ? 0x9cf2ff : 0xd9d4ef;
@@ -269,9 +276,12 @@ void draw_reload_button(unsigned frame) {
   put(8, 5);
 }
 
-void pet(unsigned frame) {
-  const bool blink = !happy && frame % 37 == 36;
-  const int glance = !happy && frame % 48 >= 40 ? 1 : 0;
+void pet(unsigned frame, uint32_t ms) {
+  const bool watching = hovered == Action::Pet && !happy;
+  const auto elapsed = ms - entered_at;
+  const bool blink = !happy && (watching ? elapsed >= 2200 : frame % 37 == 36);
+  const int glance = watching ? gaze : (frame % 48 >= 40 ? 1 : 0);
+  const int sway = watching && elapsed < 375 ? (elapsed < 125 ? -2 : 1) : 0;
   for (int j = 0; j < patch_height; j++)
     std::copy_n(backdrop[j], patch_width, &pixels[top + j][left]);
 
@@ -289,7 +299,8 @@ void pet(unsigned frame) {
     for (int x = 0; x < pet_sprite_size; ++x) {
       uint32_t rgb = 0;
       if (pet_palette_rgb(sprite[y][x], rgb)) {
-        box(ox + x * scale, oy + y * scale, scale, scale, rgb);
+        box(ox + x * scale + (y < 9 ? sway : 0), oy + y * scale, scale, scale,
+            rgb);
       }
     }
   }
@@ -367,6 +378,70 @@ void apply_badge(const DashboardUsage &usage) {
   lv_label_set_text(badge, text);
   lv_obj_set_style_text_color(badge, lv_color_hex(color), 0);
 }
+Action touch_target(int x, int y) {
+  if (x >= btn_x - 6 && x < btn_x + btn_w + 6 && y >= btn_y - 4 &&
+      y < btn_y + btn_h + 6)
+    return Action::Reload;
+  if (x >= 96 && x < 224 && y >= 48 && y < 168)
+    return Action::Pet;
+  return Action::None;
+}
+
+int meter_at(int x, int y) {
+  for (int i = 0; i < 6; ++i) {
+    const int dx = x - (meters[i].bar_x - 38), dy = y - (meters[i].bar_y - 5);
+    if (dx >= 0 && dx < 108 && dy >= 0 && dy < 19)
+      return i;
+  }
+  return -1;
+}
+
+std::string reset_hint(int index) {
+  const ProviderUsage *providers[] = {
+      &current_usage.codex, &current_usage.claude, &current_usage.antigravity};
+  const auto &p = *providers[index / 2];
+  const auto window = index % 2 ? p.secondary : p.primary;
+  if (!current_usage.live)
+    return "Demo data";
+  if (current_usage.offline)
+    return "Offline";
+  if (window.used_percent == -2)
+    return "Awaiting update";
+  std::time_t reset = window.resets_at;
+  std::tm local{};
+  char time[32];
+  if (!p.available || reset <= 0 || !localtime_r(&reset, &local) ||
+      !std::strftime(time, sizeof(time), "Resets %a %H:%M", &local))
+    return "Reset time unavailable";
+  return time;
+}
+
+void update_hint() {
+  if (hovered_meter < 0 && hovered != Action::Rename &&
+      hovered != Action::Reload) {
+    if (hint)
+      lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  if (!hint) {
+    hint = label(0, 0, "", 0xffffff, &lv_font_montserrat_12);
+    lv_obj_set_style_bg_color(hint, lv_color_hex(0x19192e), 0);
+    lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(hint, 5, 0);
+    lv_obj_set_style_radius(hint, 4, 0);
+  }
+  lv_obj_remove_flag(hint, LV_OBJ_FLAG_HIDDEN);
+  const bool rename = hovered == Action::Rename;
+  lv_label_set_text(hint, hovered_meter >= 0 ? reset_hint(hovered_meter).c_str()
+                          : rename           ? "Rename pet"
+                                             : "Refresh usage");
+  if (hovered_meter >= 0) {
+    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 42);
+    return;
+  }
+  lv_obj_align(hint, rename ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT,
+               rename ? 10 : -8, 34);
+}
 } // namespace
 
 void show_name(const std::string &name) {
@@ -381,7 +456,7 @@ void set_local_minutes(int minutes_since_midnight) {
   if (!mounted)
     return;
   landscape();
-  pet(last_frame);
+  pet(last_frame, last_frame * 125);
   draw_reload_button(last_frame);
   lv_obj_invalidate(canvas);
 }
@@ -389,6 +464,7 @@ void set_local_minutes(int minutes_since_midnight) {
 void update_usage(const DashboardUsage &usage) {
   current_usage = usage;
   apply_badge(usage);
+  update_hint();
   draw_meter_value(meters[0], usage.codex.primary, usage.codex.available);
   draw_meter_value(meters[1], usage.codex.secondary, usage.codex.available);
   draw_meter_value(meters[2], usage.claude.primary, usage.claude.available);
@@ -401,14 +477,46 @@ void update_usage(const DashboardUsage &usage) {
   lv_obj_invalidate(canvas);
 }
 
+Action hover(int x, int y, uint32_t ms) {
+  Action target = touch_target(x, y);
+  // Keep the larger touch padding on the board. A mouse can aim at the sprite.
+  if (target == Action::Pet && (x < 112 || x >= 208 || y < 80 || y >= 160))
+    target = Action::None;
+  if (x >= 9 && x < 222 && y >= 4 && y < 31) {
+    lv_obj_update_layout(title);
+    if (x < lv_obj_get_x2(title) + 5)
+      target = Action::Rename;
+  }
+  const int meter = meter_at(x, y);
+  gaze = (x > 168) - (x < 152);
+  if (target != hovered || meter != hovered_meter) {
+    if (target == Action::Rename || hovered == Action::Rename)
+      lv_obj_set_style_text_color(
+          title, lv_color_hex(target == Action::Rename ? 0xffffff : 0x89ffca),
+          0);
+    hovered = target;
+    hovered_meter = meter;
+    entered_at = ms;
+    update_hint();
+  }
+  return hovered;
+}
+
+Action click(int x, int y, uint32_t ms) {
+  const auto target = hover(x, y, ms);
+  if (target == Action::Rename || target == Action::None)
+    return target;
+  return tap(x, y, ms);
+}
+
 Action tap(int x, int y, uint32_t ms) {
-  if (x >= btn_x - 6 && x < btn_x + btn_w + 6 && y >= btn_y - 4 &&
-      y < btn_y + btn_h + 6) {
+  const auto target = touch_target(x, y);
+  if (target == Action::Reload) {
     reload_pressed_at = ms;
     reload_flash = true;
     return Action::Reload;
   }
-  if (x >= 96 && x < 224 && y >= 48 && y < 168) {
+  if (target == Action::Pet) {
     tapped = ms;
     happy = true;
     return Action::Pet;
@@ -424,7 +532,7 @@ void tick(uint32_t ms) {
 
   const unsigned frame = ms / 125;
   last_frame = frame;
-  pet(frame);
+  pet(frame, ms);
   draw_reload_button(frame);
   lv_obj_invalidate(canvas);
 }

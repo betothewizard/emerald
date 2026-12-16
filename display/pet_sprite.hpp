@@ -8,7 +8,7 @@ constexpr int pet_sprite_size = 32;
 
 struct PetPose {
   bool blink = false;
-  int glance = 0; // 0 = center, >0 = brief sideways glance
+  int glance = 0; // -1 = left, 0 = center, 1 = right
   bool happy = false;
 };
 
@@ -87,7 +87,7 @@ inline PetGrid compose_pet_sprite(const PetPose &pose = {}) {
   constexpr int eye_y = 17;
   constexpr int lx = 10;
   constexpr int rx = 21;
-  const int glance = (!pose.happy && pose.glance > 0) ? 1 : 0;
+  const int glance = pose.happy ? 0 : (pose.glance > 0) - (pose.glance < 0);
 
   for (int cx : {lx, rx}) {
     for (int dx = -2; dx <= 1; ++dx)

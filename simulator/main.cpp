@@ -10,6 +10,7 @@
 #include <ctime>
 #include <fstream>
 #include <lvgl.h>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -233,6 +234,36 @@ int run_self_tests(SDL_Window *window) {
   Frame idle = frame;
   if (initial == idle)
     return 1;
+  if (hover(16, 14, 1000) != Action::Rename ||
+      click(16, 14, 1000) != Action::Rename ||
+      tap(16, 14, 1000) != Action::None ||
+      hover(200, 14, 1000) != Action::None ||
+      hover(300, 14, 1000) != Action::Reload)
+    return 1;
+  for (int y : {181, 202, 223}) {
+    for (int x : {110, 250}) {
+      if (hover(x, y, 1000) != Action::None)
+        return 1;
+      render(window, 1000);
+      if (frame == idle)
+        return 1;
+    }
+  }
+  if (hover(130, 120, 1000) != Action::Pet)
+    return 1;
+  render(window, 1000);
+  Frame left = frame;
+  hover(190, 120, 1000);
+  render(window, 1000);
+  if (frame == left || frame == idle)
+    return 1;
+  render(window, 3300);
+  Frame resting = frame;
+  hover(130, 120, 3300);
+  render(window, 3300);
+  if (frame != resting || click(100, 60, 3300) != Action::None)
+    return 1;
+  hover(-1, -1, 3300);
   if (tap(0, 0, 1000) != Action::None)
     return 1;
   render(window, 1000);
@@ -265,6 +296,7 @@ int run_self_tests(SDL_Window *window) {
   if (!sim::parse_bundle_json(fixture, 1800000600, parsed))
     return 1;
   if (!parsed.codex.available || parsed.codex.primary.used_percent != 0 ||
+      parsed.codex.primary.resets_at != 1800001000 ||
       parsed.codex.secondary.used_percent != -1)
     return 1;
   if (!parsed.claude.available || parsed.claude.primary.used_percent != -2 ||
@@ -346,6 +378,22 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
 
   bool editing = false;
   int zoom = 2;
+  std::unique_ptr<SDL_Cursor, decltype(&SDL_FreeCursor)> hand(
+      SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND), SDL_FreeCursor);
+  auto update_pointer = [&] {
+    int x, y;
+    SDL_GetMouseState(&x, &y);
+    auto target = !editing && SDL_GetMouseFocus() == window
+                      ? hover(x / zoom, y / zoom, SDL_GetTicks())
+                      : hover(-1, -1, SDL_GetTicks());
+    SDL_SetCursor(hand && target != Action::None ? hand.get()
+                                                 : SDL_GetDefaultCursor());
+  };
+  auto rename = [&] {
+    draft.clear();
+    editing = true;
+    SDL_StartTextInput();
+  };
   int sky_index = 0;
   set_local_minutes(local_minutes_now());
   uint32_t last = SDL_GetTicks() - 125;
@@ -362,8 +410,12 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
         poller.shutdown();
         return 0;
       }
-      if (e.type == SDL_MOUSEBUTTONDOWN && !editing) {
-        auto action = tap(e.button.x / zoom, e.button.y / zoom, SDL_GetTicks());
+      if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+          !editing) {
+        auto action =
+            click(e.button.x / zoom, e.button.y / zoom, SDL_GetTicks());
+        if (action == Action::Rename)
+          rename();
         if (action == Action::Reload)
           poller.trigger_reload();
       }
@@ -400,18 +452,20 @@ int interact(SDL_Window *window, const std::string &path, const Options &opts) {
                                 ? local_minutes_now()
                                 : kSkyPresets[sky_index].minutes);
         } else if (key == SDLK_n && !e.key.repeat) {
-          draft.clear();
-          editing = true;
-          SDL_StartTextInput();
+          rename();
         } else if (key >= SDLK_1 && key <= SDLK_3) {
           zoom = key - SDLK_0;
           SDL_SetWindowSize(window, width * zoom, height * zoom);
         }
       }
-      if (e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT) {
+      if (e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT ||
+          e.type == SDL_MOUSEBUTTONDOWN) {
         show_name(editing ? draft + "_" : name);
         SDL_SetWindowTitle(window, window_title(editing, sky_index).c_str());
       }
+      if (e.type == SDL_MOUSEMOTION || e.type == SDL_WINDOWEVENT ||
+          e.type == SDL_KEYDOWN || e.type == SDL_MOUSEBUTTONDOWN)
+        update_pointer();
     }
     auto now = SDL_GetTicks();
     if (now - last >= 125) {
