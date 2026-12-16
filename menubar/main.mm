@@ -1,3 +1,6 @@
+#import "AgentMonitor.h"
+#import "Integrations.h"
+#import "Notch.h"
 #import <Cocoa/Cocoa.h>
 
 #include "defaults.hpp"
@@ -423,6 +426,8 @@ int run_headless_test() {
 
 @interface EmeraldAppDelegate
     : NSObject <NSApplicationDelegate, NSPopoverDelegate>
+@property(nonatomic, strong) EmeraldNotch *notch;
+@property(nonatomic) BOOL forceMenu;
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSPopover *popover;
 @property(nonatomic, strong) EmeraldSceneView *sceneView;
@@ -435,8 +440,209 @@ int run_headless_test() {
 
 @implementation EmeraldAppDelegate {
   LivePoller _poller;
+  NSSound *_doneSound;
+  AgentMonitor *_monitor;
+  BOOL _t3Available;
+  DashboardUsage _usage;
 }
 
+- (NSArray<CLIIntegration *> *)integrations {
+  return [CLIIntegration providersAtHome:NSHomeDirectory()
+                             environment:NSProcessInfo.processInfo.environment];
+}
+
+- (void)configureIntegrations:(NSArray<CLIIntegration *> *)items
+                      enabled:(BOOL)enabled {
+  NSMutableArray *messages = [NSMutableArray array];
+  for (CLIIntegration *item in items) {
+    NSString *problem = [item setEnabled:enabled
+                               resources:NSBundle.mainBundle.resourcePath];
+    if (problem)
+      [messages
+          addObject:[NSString
+                        stringWithFormat:
+                            @"%@ — %@\n%@", item.name, problem,
+                            item.config.stringByAbbreviatingWithTildeInPath]];
+    else if (enabled && [item.name isEqual:@"Codex CLI"])
+      [messages addObject:@"In Codex, open /hooks and trust the emerald "
+                          @"hooks to enable CLI tracking."];
+  }
+  if (!messages.count)
+    return;
+  NSAlert *notice = [NSAlert new];
+  notice.icon = make_rename_icon();
+  notice.messageText = @"CLI integrations";
+  notice.informativeText = [messages componentsJoinedByString:@"\n\n"];
+  [NSApp activateIgnoringOtherApps:YES];
+  [notice runModal];
+}
+
+- (void)toggleIntegration:(NSMenuItem *)sender {
+  CLIIntegration *item = sender.representedObject;
+  [self configureIntegrations:@[ item ]
+                      enabled:sender.state != NSControlStateValueOn];
+}
+
+- (void)offerIntegrations {
+  NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+  if (self.demoMode || [prefs boolForKey:@"cliSetupShown"])
+    return;
+  NSStackView *stack = [NSStackView new];
+  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+  stack.alignment = NSLayoutAttributeLeading;
+  stack.spacing = 8;
+  NSMutableArray *choices = [NSMutableArray array];
+  for (CLIIntegration *item in self.integrations) {
+    if (!item.detected || item.installed)
+      continue;
+    NSButton *box = [NSButton checkboxWithTitle:item.name
+                                         target:nil
+                                         action:nil];
+    box.state = NSControlStateValueOn;
+    box.toolTip = item.config;
+    [stack addArrangedSubview:box];
+    [choices addObject:item];
+  }
+  if (!choices.count)
+    return;
+  stack.frame = NSMakeRect(0, 0, 240, stack.fittingSize.height);
+  NSAlert *alert = [NSAlert new];
+  alert.icon = make_rename_icon();
+  alert.messageText = @"Show your agents on the notch?";
+  alert.informativeText = @"emerald adds activity hooks to the selected CLIs. "
+                          @"Chimes work even when "
+                          @"emerald is closed. Manage them in Integrations.";
+  alert.accessoryView = stack;
+  [alert addButtonWithTitle:@"Enable"];
+  [alert addButtonWithTitle:@"Skip"];
+  [NSApp activateIgnoringOtherApps:YES];
+  NSModalResponse response = [alert runModal];
+  if (response != NSAlertFirstButtonReturn &&
+      response != NSAlertSecondButtonReturn)
+    return;
+  [prefs setBool:YES forKey:@"cliSetupShown"];
+  if (response == NSAlertFirstButtonReturn) {
+    NSMutableArray *selected = [NSMutableArray array];
+    for (NSUInteger i = 0; i < choices.count; ++i)
+      if (((NSButton *)stack.arrangedSubviews[i]).state ==
+          NSControlStateValueOn)
+        [selected addObject:choices[i]];
+    [self configureIntegrations:selected enabled:YES];
+  }
+}
+
+- (void)toggleT3:(NSMenuItem *)sender {
+  [NSUserDefaults.standardUserDefaults
+      setBool:sender.state == NSControlStateValueOn
+       forKey:@"disableT3Activity"];
+}
+- (void)receiveActivity:(NSDictionary *)summary {
+  _t3Available = [summary[@"t3"] boolValue];
+  emerald::Activity state;
+  state.available = true;
+  state.running = [summary[@"running"] intValue];
+  state.waiting = [summary[@"waiting"] intValue];
+  NSDictionary *names =
+      @{@"codex" : @"Codex", @"agy" : @"Antigravity", @"claude" : @"Claude"};
+  for (NSString *key in summary[@"providers"]) {
+    NSString *name = names[key] ?: @"Other";
+    state.providers[name.UTF8String] += [summary[@"providers"][key] intValue];
+  }
+  // Standalone hooks report provider and state but have no thread title.
+  NSMutableArray *threads = [NSMutableArray array];
+  NSMutableDictionary *remaining = [summary[@"providers"] mutableCopy];
+  for (NSDictionary *thread in summary[@"threads"]) {
+    NSString *key = thread[@"provider"];
+    remaining[key] = @([remaining[key] intValue] - 1);
+    [threads addObject:@{
+      @"title" : thread[@"title"],
+      @"provider" : names[key] ?: key,
+      @"state" : thread[@"state"]
+    }];
+  }
+  for (NSString *key in
+       [remaining.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    for (int i = 0; i < [remaining[key] intValue]; i++) {
+      NSString *name = names[key] ?: key;
+      [threads addObject:@{
+        @"title" : [name stringByAppendingString:@" CLI"],
+        @"provider" : name,
+        @"state" : @"running"
+      }];
+    }
+  }
+  self.notch.threads = threads;
+  int done = [summary[@"done"] intValue];
+  if (done)
+    state.pulse = emerald::Pulse::Completed;
+  if ([summary[@"failed"] boolValue])
+    state.pulse = emerald::Pulse::Failed;
+  if (state.running || state.waiting || done)
+    self.notch.codingPreview = NO;
+  [self.notch updateActivity:state];
+  for (int i = 0; i < done; i++) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)i * NSEC_PER_SEC),
+                   dispatch_get_main_queue(), ^{
+                     if (![NSUserDefaults.standardUserDefaults
+                             boolForKey:@"muteDoneSound"])
+                       [self playDoneSound];
+                   });
+  }
+}
+- (void)addIntegrationsToMenu:(NSMenu *)menu {
+  NSMenu *submenu = [[NSMenu alloc] initWithTitle:@"Integrations"];
+  [menu addItemWithTitle:self.notch.activitySummary
+                  action:nil
+           keyEquivalent:@""];
+  NSMenuItem *t3 = [submenu addItemWithTitle:@"T3 Code"
+                                      action:@selector(toggleT3:)
+                               keyEquivalent:@""];
+  t3.target = self;
+  t3.state =
+      [NSUserDefaults.standardUserDefaults boolForKey:@"disableT3Activity"]
+          ? NSControlStateValueOff
+          : NSControlStateValueOn;
+  t3.toolTip =
+      _t3Available
+          ? @"Reading local run status"
+          : @"Requires T3 Code desktop and a compatible local database";
+  [submenu addItem:NSMenuItem.separatorItem];
+  for (CLIIntegration *item in self.integrations) {
+    NSMenuItem *toggle = [submenu addItemWithTitle:item.name
+                                            action:@selector(toggleIntegration:)
+                                     keyEquivalent:@""];
+    toggle.target = self;
+    toggle.representedObject = item;
+    toggle.state =
+        item.installed ? NSControlStateValueOn : NSControlStateValueOff;
+    toggle.toolTip = item.config;
+  }
+  [menu addItemWithTitle:@"Integrations" action:nil keyEquivalent:@""].submenu =
+      submenu;
+  NSMenuItem *sound = [menu addItemWithTitle:@"Sound Effects"
+                                      action:@selector(toggleSound:)
+                               keyEquivalent:@""];
+  sound.target = self;
+  sound.state =
+      [NSUserDefaults.standardUserDefaults boolForKey:@"muteDoneSound"]
+          ? NSControlStateValueOff
+          : NSControlStateValueOn;
+}
+
+- (void)playDoneSound {
+  if (!_doneSound)
+    _doneSound = [NSSound soundNamed:@"done"];
+  [_doneSound play];
+}
+- (void)toggleSound:(id)sender {
+  NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+  BOOL muted = ![prefs boolForKey:@"muteDoneSound"];
+  [prefs setBool:muted forKey:@"muteDoneSound"];
+  if (muted)
+    [_doneSound stop];
+  else
+    [self playDoneSound];
+}
 - (void)startCompanionIfNeeded {
   if (self.demoMode)
     return;
@@ -497,6 +703,7 @@ int run_headless_test() {
   }
   emerald::DashboardUsage updated;
   if (_poller.take_update(updated)) {
+    _usage = updated;
     emerald::update_usage(updated);
   }
   emerald::tick(elapsed_ms());
@@ -504,7 +711,27 @@ int run_headless_test() {
   if (g_dirty) {
     rgb565_to_rgba32(g_frame565, g_rgba);
     g_dirty = false;
-    [self.sceneView setNeedsDisplay:YES];
+    if (self.notch.expanded) {
+      // Crop away the desktop header and quota grid. Copy the frame before LVGL
+      // reuses it.
+      NSBitmapImageRep *image = [[NSBitmapImageRep alloc]
+          initWithBitmapDataPlanes:nil
+                        pixelsWide:320
+                        pixelsHigh:114
+                     bitsPerSample:8
+                   samplesPerPixel:4
+                          hasAlpha:YES
+                          isPlanar:NO
+                    colorSpaceName:NSCalibratedRGBColorSpace
+                       bytesPerRow:1280
+                      bitsPerPixel:32];
+      memcpy(image.bitmapData, g_rgba.data() + 60 * 1280, 114 * 1280);
+      NSImage *garden = [[NSImage alloc] initWithSize:NSMakeSize(320, 114)];
+      [garden addRepresentation:image];
+      self.notch.garden = garden;
+      [self.notch updateUsage:_usage];
+    } else
+      [self.sceneView setNeedsDisplay:YES];
   }
 }
 
@@ -520,11 +747,13 @@ int run_headless_test() {
   lv_display_set_flush_cb(disp, lvgl_flush);
 
   if (self.demoMode) {
-    emerald::mount(demo_usage());
+    _usage = demo_usage();
+    emerald::mount(_usage);
   } else {
     emerald::DashboardUsage initial;
     initial.live = true;
     initial.reloading = true;
+    _usage = initial;
     emerald::mount(initial);
   }
   emerald::show_name(load_pet_name());
@@ -569,6 +798,78 @@ int run_headless_test() {
   self.popover.animates = YES;
   self.popover.delegate = self;
 
+  self.notch = [[EmeraldNotch alloc] initWithFrame:NSZeroRect];
+  self.notch.sprite = make_menubar_icon();
+  self.notch.petName = [NSString stringWithUTF8String:load_pet_name().c_str()];
+  self.notch.onExpand = ^(BOOL expanded) {
+    if (expanded)
+      [weakSelf beginRendering];
+    else
+      [weakSelf endRendering];
+  };
+  self.notch.onMenu = ^{
+    [weakSelf showContextMenu];
+  };
+  self.notch.onPet = ^{
+    emerald::tap(160, 120, elapsed_ms());
+    [weakSelf renderNow];
+  };
+  self.notch.onReload = ^{
+    [weakSelf menuReload:nil];
+  };
+  self.notch.onRename = ^{
+    [weakSelf menuRenamePet:nil];
+  };
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(placeSurface:)
+             name:NSApplicationDidChangeScreenParametersNotification
+           object:nil];
+  [self placeSurface:nil];
+  if (!self.demoMode) {
+    // Migrate only integrations that the user already enabled. Never trust
+    // a hook on their behalf or re-enable a removed Stop hook.
+    NSMutableArray *legacy = [NSMutableArray array];
+    for (CLIIntegration *item in self.integrations)
+      if (item.installed && !item.tracksActivity)
+        [legacy addObject:item];
+    _monitor = [AgentMonitor new];
+    [_monitor start:^(NSDictionary *summary) {
+      [weakSelf receiveActivity:summary];
+    }];
+    if (legacy.count && ![NSUserDefaults.standardUserDefaults
+                            boolForKey:@"cliActivityMigrated"]) {
+      [NSUserDefaults.standardUserDefaults setBool:YES
+                                            forKey:@"cliActivityMigrated"];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf configureIntegrations:legacy enabled:YES];
+      });
+    }
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf offerIntegrations];
+  });
+}
+
+- (void)placeSurface:(NSNotification *)note {
+  [self.popover close];
+  [self.notch hide];
+  if (!self.forceMenu) {
+    for (NSScreen *screen in NSScreen.screens) {
+      if (screen.safeAreaInsets.top > 0 &&
+          !NSIsEmptyRect(screen.auxiliaryTopLeftArea) &&
+          !NSIsEmptyRect(screen.auxiliaryTopRightArea)) {
+        if (self.statusItem) {
+          [NSStatusBar.systemStatusBar removeStatusItem:self.statusItem];
+          self.statusItem = nil;
+        }
+        [self.notch showOnScreen:screen];
+        return;
+      }
+    }
+  }
+  if (self.statusItem)
+    return;
   self.statusItem = [[NSStatusBar systemStatusBar]
       statusItemWithLength:NSVariableStatusItemLength];
   NSStatusBarButton *button = self.statusItem.button;
@@ -613,6 +914,7 @@ int run_headless_test() {
                             keyEquivalent:@"r"];
     reloadItem.target = self;
     [menu addItem:reloadItem];
+    [self addIntegrationsToMenu:menu];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
@@ -645,15 +947,33 @@ int run_headless_test() {
                                              keyEquivalent:@"q"];
   [menu addItem:quitItem];
 
+  if (self.notch.window) {
+    NSMenuItem *preview = [menu insertItemWithTitle:@"Preview Coding"
+                                             action:@selector(toggleCoding:)
+                                      keyEquivalent:@""
+                                            atIndex:0];
+    preview.target = self;
+    preview.state = self.notch.codingPreview ? NSControlStateValueOn
+                                             : NSControlStateValueOff;
+    [menu popUpMenuPositioningItem:nil
+                        atLocation:NSEvent.mouseLocation
+                            inView:nil];
+    return;
+  }
   self.statusItem.menu = menu;
   [self.statusItem.button performClick:nil];
   self.statusItem.menu = nil;
 }
 
+- (void)toggleCoding:(id)sender {
+  self.notch.codingPreview = !self.notch.codingPreview;
+  self.notch.needsDisplay = YES;
+}
+
 - (void)menuReload:(id)sender {
   (void)sender;
   _poller.trigger_reload();
-  if (self.popover.isShown)
+  if (self.popover.isShown || self.notch.expanded)
     [self renderNow];
 }
 
@@ -661,7 +981,7 @@ int run_headless_test() {
   self.skyIndex = static_cast<int>(sender.tag);
   int mins = kSkyPresets[self.skyIndex].minutes;
   emerald::set_local_minutes(mins < 0 ? local_minutes_now() : mins);
-  if (self.popover.isShown)
+  if (self.popover.isShown || self.notch.expanded)
     [self renderNow];
 }
 
@@ -685,6 +1005,7 @@ int run_headless_test() {
     std::string candidate = input.stringValue.UTF8String;
     if (emerald::valid_pet_name(candidate) && save_pet_name(candidate)) {
       emerald::show_name(candidate);
+      self.notch.petName = input.stringValue;
       if (self.popover.isShown)
         [self renderNow];
     }
@@ -693,6 +1014,9 @@ int run_headless_test() {
 
 - (void)popoverWillShow:(NSNotification *)notification {
   (void)notification;
+  [self beginRendering];
+}
+- (void)beginRendering {
   _poller.set_popover_visible(true);
   [self renderNow];
   [self.renderTimer invalidate];
@@ -706,6 +1030,9 @@ int run_headless_test() {
 
 - (void)popoverDidClose:(NSNotification *)notification {
   (void)notification;
+  [self endRendering];
+}
+- (void)endRendering {
   [self.renderTimer invalidate];
   self.renderTimer = nil;
   emerald::hover(-1, -1, elapsed_ms());
@@ -717,6 +1044,8 @@ int run_headless_test() {
   (void)notification;
   [self.renderTimer invalidate];
   self.renderTimer = nil;
+  [self.notch hide];
+  [_monitor stop];
   _poller.shutdown();
   if (self.companionTask && self.companionTask.isRunning) {
     [self.companionTask terminate];
@@ -729,12 +1058,15 @@ int run_headless_test() {
 int main(int argc, const char **argv) {
   bool test_mode = false;
   bool demo_mode = false;
+  bool force_menu = false;
   std::string companion = "127.0.0.1:8787";
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if (arg == "--test") {
       test_mode = true;
+    } else if (arg == "--menu-bar") {
+      force_menu = true;
     } else if (arg == "--demo") {
       demo_mode = true;
     } else if (arg == "--companion" && i + 1 < argc) {
@@ -750,6 +1082,7 @@ int main(int argc, const char **argv) {
     NSApplication *app = [NSApplication sharedApplication];
     EmeraldAppDelegate *delegate = [[EmeraldAppDelegate alloc] init];
     delegate.demoMode = demo_mode;
+    delegate.forceMenu = force_menu;
     delegate.companionAddr = [NSString stringWithUTF8String:companion.c_str()];
     app.delegate = delegate;
     [app run];

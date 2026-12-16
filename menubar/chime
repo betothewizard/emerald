@@ -1,0 +1,41 @@
+#!/bin/sh
+# Keep message text and tool arguments out of argv, files and the companion.
+exec 2>/dev/null
+case "$1" in
+  codex|claude)
+    filter='select(.agent_id == null) |
+      {session:.session_id, turn:(.turn_id // ""),
+       state:(if .hook_event_name == "UserPromptSubmit" then "running"
+         elif .hook_event_name == "Stop" and .stop_hook_active == false then "done"
+         elif (.hook_event_name == "Interrupt" or .hook_event_name == "StopFailure") then "cancel"
+         else empty end)}'
+    ;;
+  agy)
+    filter='select(.conversationId == .rootConversationId) |
+      {session:.conversationId, turn:"",
+       state:(if .hookEventName == "PreInvocation" then "running"
+         elif .hookEventName != "Stop" then empty
+         elif .fullyIdle == true and .terminationReason == "NO_TOOL_CALL"
+           and (.error // "") == "" and .continuationActive != true and (.executionNum // 0) == 0 then "done"
+         else "cancel" end)}'
+    ;;
+  *) exit 0 ;;
+esac
+event=$(/usr/bin/jq -ces --arg provider "$1" "select(length == 1) | .[0] | $filter |
+  select(.session | strings | length > 0) | .provider = \$provider") || exit 0
+if [ "$1" = codex ]; then
+  printf '{}\n'
+fi
+dir=${0%/*}
+if [ -S "$dir/activity.sock" ]; then
+  printf '%s' "$event" | /usr/bin/curl -q --silent --fail --max-time 0.4 --noproxy '*' \
+    --unix-socket "$dir/activity.sock" --data-binary @- http://localhost/hook >/dev/null && exit 0
+fi
+# Standalone chimes still work with the app closed.
+case "$event" in
+  *'"state":"done"'*) ;;
+  *) exit 0 ;;
+esac
+[ "$(/usr/bin/defaults read foundation.wizards.emerald.menubar muteDoneSound)" = 1 ] && exit 0
+/usr/bin/afplay "$dir/done.wav" </dev/null >/dev/null 2>&1 &
+exit 0
