@@ -36,6 +36,8 @@ windows. Existing displays show dashes until dynamic Home ships in phase 6.
 {"id":"emerald/codex","version":"0.1.0","protocol":1,"kind":"quota","runtime":"companion"}
 ```
 
+See the [v1 wire format and Go example](plugin-protocol.md).
+
 The trusted pilot package contains this manifest and a `provider` executable.
 Verify both against pinned hashes in private staging. Reject symlinks, extra
 files, path traversal and unsupported versions before atomic activation.
