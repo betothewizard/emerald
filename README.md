@@ -71,6 +71,12 @@ Use `./scripts/menubar --menu-bar` for the original 320×240 popover.
 - **Right-click** — Reload, preview sky, rename pet, or quit.
 - Move `build/Emerald.app` to `/Applications` to keep it installed.
 
+### Now Playing
+
+Open the music tab to see what’s playing on your Mac, including YouTube in Chrome. No extension required. macOS selects the player. If a track button is unavailable and the player supports seeking, that button skips 15 seconds instead.
+
+emerald bundles [MediaRemote Adapter](https://github.com/ungive/mediaremote-adapter) on macOS. It uses a private Apple API that may change with system updates. Media stays on your Mac.
+
 ## Desktop Simulator
 
 ```sh

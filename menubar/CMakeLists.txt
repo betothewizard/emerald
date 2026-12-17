@@ -15,13 +15,24 @@ if(NOT TARGET lvgl::lvgl)
   FetchContent_MakeAvailable(lvgl)
 endif()
 
-add_executable(emerald-menubar main.mm AgentMonitor.mm Integrations.mm Notch.mm NotchSpace.mm ../display/scene.cpp)
+FetchContent_Declare(mediaremote
+  URL https://codeload.github.com/ungive/mediaremote-adapter/tar.gz/refs/tags/v0.9.1
+  URL_HASH SHA256=f8f5e10fe179740d33fe5f70742e8fd042a2879241877e750be6c74c13a0e385)
+FetchContent_MakeAvailable(mediaremote)
+set_target_properties(MediaRemoteAdapterTestClient PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+add_executable(emerald-menubar main.mm AgentMonitor.mm Integrations.mm NowPlaying.mm Notch.mm NotchSpace.mm ../display/scene.cpp)
+add_dependencies(emerald-menubar MediaRemoteAdapter)
 target_include_directories(emerald-menubar PRIVATE ../simulator)
 target_compile_options(emerald-menubar PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 target_compile_definitions(emerald-menubar PRIVATE EMERALD_DESKTOP)
 target_link_libraries(emerald-menubar PRIVATE sqlite3 emerald_display lvgl::lvgl Threads::Threads "-framework Cocoa" "-framework QuartzCore")
 
 if(BUILD_TESTING)
+  add_executable(now_playing_test now_playing_test.mm NowPlaying.mm)
+  target_compile_options(now_playing_test PRIVATE -fobjc-arc)
+  target_link_libraries(now_playing_test PRIVATE emerald_display "-framework Cocoa")
+  add_test(NAME now_playing COMMAND now_playing_test)
   add_executable(monitor_test monitor_test.mm AgentMonitor.mm)
   target_compile_options(monitor_test PRIVATE -fobjc-arc)
   target_link_libraries(monitor_test PRIVATE sqlite3 "-framework Cocoa")

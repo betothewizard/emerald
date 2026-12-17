@@ -800,6 +800,11 @@ int run_headless_test() {
 
   self.notch = [[EmeraldNotch alloc] initWithFrame:NSZeroRect];
   self.notch.sprite = make_menubar_icon();
+  self.notch.player = [NowPlaying new];
+  self.notch.player.changed = ^{
+    [weakSelf.notch.window invalidateCursorRectsForView:weakSelf.notch];
+    weakSelf.notch.needsDisplay = YES;
+  };
   self.notch.petName = [NSString stringWithUTF8String:load_pet_name().c_str()];
   self.notch.onExpand = ^(BOOL expanded) {
     if (expanded)
@@ -864,10 +869,13 @@ int run_headless_test() {
           self.statusItem = nil;
         }
         [self.notch showOnScreen:screen];
+        if (!self.demoMode)
+          [self.notch.player start];
         return;
       }
     }
   }
+  [self.notch.player stop];
   if (self.statusItem)
     return;
   self.statusItem = [[NSStatusBar systemStatusBar]
@@ -1045,6 +1053,7 @@ int run_headless_test() {
   [self.renderTimer invalidate];
   self.renderTimer = nil;
   [self.notch hide];
+  [self.notch.player stop];
   [_monitor stop];
   _poller.shutdown();
   if (self.companionTask && self.companionTask.isRunning) {

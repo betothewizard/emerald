@@ -1,5 +1,6 @@
 #include "Activity.hpp"
 #pragma once
+#import "NowPlaying.h"
 #include "scene.hpp"
 #import <Cocoa/Cocoa.h>
 
@@ -10,6 +11,7 @@
 @property(nonatomic, copy) void (^onPet)(void);
 @property(nonatomic, copy) void (^onReload)(void);
 @property(nonatomic, copy) void (^onRename)(void);
+@property(nonatomic, strong) NowPlaying *player;
 @property(nonatomic, strong) NSImage *sprite;
 @property(nonatomic, strong) NSImage *garden;
 @property(nonatomic, copy) NSString *petName;

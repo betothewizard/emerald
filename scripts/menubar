@@ -32,6 +32,7 @@ cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON
 cmake --build build/menubar --parallel 6
 
 if [[ "$mode" == "test" ]]; then
+  build/menubar/menubar/now_playing_test
   build/menubar/menubar/monitor_test
   build/menubar/menubar/integrations_test "$PWD/menubar"
   exec build/menubar/menubar/emerald-menubar --test
@@ -42,6 +43,10 @@ app_dir="build/Emerald.app"
 macos_dir="${app_dir}/Contents/MacOS"
 mkdir -p "$macos_dir" "$app_dir/Contents/Resources"
 cp menubar/done.wav menubar/chime "$app_dir/Contents/Resources/"
+adapter="build/menubar/_deps/mediaremote"
+ditto "${adapter}-build/MediaRemoteAdapter.framework" "$app_dir/Contents/Frameworks/MediaRemoteAdapter.framework"
+cp "${adapter}-src/bin/mediaremote-adapter.pl" "$app_dir/Contents/Resources/"
+cp "${adapter}-src/LICENSE" "$app_dir/Contents/Resources/MediaRemoteAdapter-LICENSE"
 cp menubar/Info.plist "${app_dir}/Contents/Info.plist"
 cp build/menubar/menubar/emerald-menubar "${macos_dir}/emerald-menubar"
 (cd companion && go build -o "../${macos_dir}/emerald" ./cmd/emerald)
@@ -53,8 +58,24 @@ if [[ "$mode" == "build" ]]; then
 fi
 
 # Restart cleanly if an older Emerald.app instance is already running.
-pkill -x emerald-menubar 2>/dev/null || true
-sleep 0.2
+# Ask AppKit to quit so applicationWillTerminate stops the media stream and companion.
+if pgrep -x emerald-menubar >/dev/null; then
+  /usr/bin/osascript -l JavaScript <<'JS'
+ObjC.import('AppKit')
+const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('foundation.wizards.emerald.menubar')
+for (let i = 0; i < apps.count; i++) {
+  apps.objectAtIndex(i).terminate
+}
+JS
+  for i in {1..40}; do
+    pgrep -x emerald-menubar >/dev/null || break
+    sleep 0.1
+  done
+  if pgrep -x emerald-menubar >/dev/null; then
+    echo "Quit the running emerald instance and try again." >&2
+    exit 1
+  fi
+fi
 if [[ ${#app_args[@]} -gt 0 ]]; then
   open -a "$PWD/${app_dir}" --args "${app_args[@]}"
 else
