@@ -22,6 +22,18 @@
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>SUFeedURL</key>
+  <string>https://github.com/betothewizard/emerald/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key>
+  <string>JvwSc3eHgAfXln2ps4K3yy/mPY5mN1PHZWyKVq41rB8=</string>
+  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SURequireFeedBundleIdentifier</key>
+  <true/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SUAllowsPackageUpdates</key>
+  <false/>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>

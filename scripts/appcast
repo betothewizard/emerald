@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Sign a single stable release using the maintainer's Sparkle key in Keychain.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tools=build/menubar/_deps/sparkle-src/bin
+info=menubar/Info.plist
+account=$(plutil -extract CFBundleIdentifier raw "$info")
+version=$(plutil -extract CFBundleShortVersionString raw "$info")
+name="emerald-$version-arm64.dmg"
+if [[ ! -x "$tools/generate_appcast" || ! -f "build/$name" ]]; then
+  echo "Run ./scripts/menubar --dmg first." >&2
+  exit 1
+fi
+(cd build && shasum -a 256 -c "$name.sha256")
+if [[ $("$tools/generate_keys" --account "$account" -p) != "$(plutil -extract SUPublicEDKey raw "$info")" ]]; then
+  echo "The Sparkle signing key for $account is missing or does not match Info.plist." >&2
+  exit 1
+fi
+stage=$(mktemp -d "$PWD/build/feed.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cp "build/$name" "$stage/"
+"$tools/generate_appcast" --account "$account" --maximum-deltas 0 \
+  --download-url-prefix "https://github.com/betothewizard/emerald/releases/download/v$version/" "$stage"
+"$tools/sign_update" --account "$account" --verify "$stage/appcast.xml"
+xcrun swift menubar/packaging/verify-update.swift "$stage/appcast.xml" "build/$name"
+mv "$stage/appcast.xml" build/appcast.xml
+echo "Signed build/appcast.xml for $name"

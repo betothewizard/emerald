@@ -32,6 +32,18 @@ target_compile_options(emerald-menubar PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fob
 target_compile_definitions(emerald-menubar PRIVATE EMERALD_DESKTOP)
 target_link_libraries(emerald-menubar PRIVATE sqlite3 emerald_display lvgl::lvgl Threads::Threads "-framework Cocoa" "-framework QuartzCore")
 
+option(EMERALD_UPDATES "Include Sparkle in the distributed app" OFF)
+if(EMERALD_UPDATES)
+  FetchContent_Declare(sparkle
+    URL https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz
+    URL_HASH SHA256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e)
+  FetchContent_MakeAvailable(sparkle)
+  target_compile_definitions(emerald-menubar PRIVATE EMERALD_UPDATES)
+  target_link_libraries(emerald-menubar PRIVATE "${sparkle_SOURCE_DIR}/Sparkle.framework")
+  set_target_properties(emerald-menubar PROPERTIES
+    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+endif()
+
 if(BUILD_TESTING)
   add_executable(now_playing_test now_playing_test.mm NowPlaying.mm)
   target_compile_options(now_playing_test PRIVATE -fobjc-arc)
@@ -46,4 +58,8 @@ if(BUILD_TESTING)
   target_link_libraries(integrations_test PRIVATE "-framework Foundation")
   add_test(NAME integrations COMMAND integrations_test "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME menubar_headless COMMAND emerald-menubar --test)
+  if(EMERALD_UPDATES)
+    # The headless binary is outside the packaged .app.
+    set_tests_properties(menubar_headless PROPERTIES ENVIRONMENT "DYLD_FRAMEWORK_PATH=${sparkle_SOURCE_DIR}")
+  endif()
 endif()
