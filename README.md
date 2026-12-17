@@ -71,6 +71,12 @@ Use `./scripts/menubar --menu-bar` for the original 320×240 popover.
 - **Right-click** — Reload, preview sky, rename pet, or quit.
 - Move `build/Emerald.app` to `/Applications` to keep it installed.
 
+### Apple Silicon DMG
+
+Run `./scripts/menubar --dmg` on Apple Silicon with Python 3 installed. The script installs packaging tools in a local virtual environment and writes the DMG and SHA-256 checksum to `build/`. Open the DMG and drag emerald to Applications.
+
+The app targets macOS 13 or later. This build uses an ad-hoc signature and has no Apple notarization. Gatekeeper may block it on another Mac.
+
 ### Now Playing
 
 Open the music tab to see what’s playing on your Mac, including YouTube in Chrome. No extension required. macOS selects the player. If a track button is unavailable and the player supports seeking, that button skips 15 seconds instead.

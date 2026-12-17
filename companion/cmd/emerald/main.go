@@ -51,7 +51,13 @@ func main() {
 	os.Exit(run(os.Args[1:], deps))
 }
 
+// Set by scripts/menubar from the app bundle version.
+var releaseVersion string
+
 func buildVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
