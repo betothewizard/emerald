@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Validate a stable tag against the checkout and published stable tags on stdin."""
+
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def version(tag):
+    if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag, re.ASCII):
+        sys.exit(f"Expected a stable tag like v0.1.0, got {tag!r}")
+    return tuple(map(int, tag[1:].split(".")))
+
+
+def build_number(info):
+    value = info["CFBundleVersion"]
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        sys.exit("CFBundleVersion must be a positive integer")
+    return int(value)
+
+
+tag = sys.argv[1]
+current = version(tag)
+plist = Path("menubar/Info.plist")
+info = plistlib.loads(plist.read_bytes())
+if tag != "v" + info["CFBundleShortVersionString"]:
+    sys.exit("Tag must match CFBundleShortVersionString in menubar/Info.plist")
+if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"]).returncode:
+    sys.exit("Release commits must already be on main")
+
+build = build_number(info)
+for line in sys.stdin:
+    previous = line.strip()
+    if current <= version(previous):
+        sys.exit(f"{tag} must be newer than {previous}")
+    old = subprocess.check_output(["git", "show", f"refs/tags/{previous}:{plist}"])
+    if build <= build_number(plistlib.loads(old)):
+        sys.exit(f"Increase CFBundleVersion above the build in {previous}")
+print(f"Validated {tag} (build {build})")

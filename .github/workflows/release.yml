@@ -1,0 +1,82 @@
+name: Release macOS
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emerald-stable-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event.created && !github.event.deleted
+    runs-on: macos-15
+    timeout-minutes: 25
+    environment: release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Validate tag, commit and Sparkle build number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/stable-tags"
+          scripts/check-release "$GITHUB_REF_NAME" < "$RUNNER_TEMP/stable-tags"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: companion/go.mod
+          cache: false
+      - name: Test companion
+        working-directory: companion
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build and verify Apple Silicon disk image
+        run: |
+          ./scripts/menubar --dmg
+          ctest --test-dir build/menubar --output-on-failure --no-tests=error
+      - name: Sign and verify Sparkle feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: ./scripts/appcast
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-release
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            build/emerald-*-arm64.dmg
+            build/emerald-*-arm64.dmg.sha256
+            build/appcast.xml
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-release
+      - name: Publish the verified files together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          name="emerald-${GITHUB_REF_NAME#v}-arm64.dmg"
+          test -s appcast.xml
+          test -s "$name"
+          sha256sum --check "$name.sha256"
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --generate-notes \
+            --title "emerald $GITHUB_REF_NAME" "$name" "$name.sha256" appcast.xml
