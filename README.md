@@ -59,7 +59,7 @@ Build and launch `build/Emerald.app` with the bundled companion. On a MacBook wi
 - **Hover** — The shadow appears immediately. Hover for 300 ms to open the garden, or click to open it right away.
 - **Click** — Open the garden. Click the pet for a heart, its name to rename it, or ↻ to refresh.
 - **Quota** — See the percentage left for each provider’s 5h and weekly quotas. Hover over a bar for its reset time.
-- **Threads** — Hover for the full title. Click the list to cycle through pages of three. Standalone sessions show their CLI name.
+- **Threads** — Each page shows up to four threads. Hover for the full title or click the list to change pages. Standalone sessions show their CLI name.
 - **Move away** — The garden closes after 100 ms. Press Esc or click outside to close it immediately.
 - **Right-click → Integrations** — Toggle [T3 Code activity](docs/agent-signals.md) or add [CLI hooks](docs/cli-chime.md). In Codex, trust the emerald hooks in `/hooks`.
 - **Sound Effects** — Mute all chimes without removing hooks.

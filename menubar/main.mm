@@ -570,11 +570,7 @@ int run_headless_test() {
        [remaining.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
     for (int i = 0; i < [remaining[key] intValue]; i++) {
       NSString *name = names[key] ?: key;
-      [threads addObject:@{
-        @"title" : [name stringByAppendingString:@" CLI"],
-        @"provider" : name,
-        @"state" : @"running"
-      }];
+      [threads addObject:@{@"provider" : name, @"state" : @"running"}];
     }
   }
   self.notch.threads = threads;

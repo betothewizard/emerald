@@ -12,6 +12,16 @@
 @end
 
 namespace {
+constexpr NSUInteger threadsPerPage = 4;
+constexpr CGFloat threadRowHeight = 20;
+
+NSString *threadLabel(NSDictionary *entry) {
+  NSString *provider = entry[@"provider"];
+  NSString *title = entry[@"title"];
+  return title.length ? [NSString stringWithFormat:@"%@: %@", provider, title]
+                      : [provider stringByAppendingString:@" CLI"];
+}
+
 NSPanel *panel() {
   auto *p = [[EmeraldPanel alloc]
       initWithContentRect:NSZeroRect
@@ -310,7 +320,12 @@ struct Spring {
   [_panel setFrame:frame display:NO];
   self.toolTip = nil;
   _page = 0;
-  [self addToolTipRect:self.threadRect owner:self userData:nullptr];
+  for (NSUInteger row = 0; row < threadsPerPage; ++row) {
+    NSRect rect = self.threadRect;
+    rect.origin.y += row * threadRowHeight;
+    rect.size.height = threadRowHeight;
+    [self addToolTipRect:rect owner:self userData:nullptr];
+  }
   for (int column = 0; column < 3; column++)
     for (int row = 0; row < 2; row++)
       [self addToolTipRect:[self quotaRow:row provider:column]
@@ -366,19 +381,23 @@ struct Spring {
 - (NSRect)threadRect {
   CGFloat x = NSMaxX(self.gardenRect) + 14;
   return NSMakeRect(x, NSMinY(self.gardenRect) + 28,
-                    self.bounds.size.width - x - 28, 80);
+                    self.bounds.size.width - x - 28,
+                    threadsPerPage * threadRowHeight);
+}
+- (NSUInteger)threadPageCount {
+  return (self.threads.count + threadsPerPage - 1) / threadsPerPage;
 }
 - (void)setThreads:(NSArray<NSDictionary *> *)threads {
   if ([_threads isEqual:threads])
     return;
   _threads = [threads copy];
-  if (_page * 3 >= threads.count)
+  if (_page >= self.threadPageCount)
     _page = 0;
   self.needsDisplay = YES;
 }
 - (NSRange)visibleThreads {
-  NSUInteger first = _page * 3;
-  return NSMakeRange(first, MIN(3, self.threads.count - first));
+  NSUInteger first = _page * threadsPerPage;
+  return NSMakeRange(first, MIN(threadsPerPage, self.threads.count - first));
 }
 - (void)mouseDown:(NSEvent *)e {
   if (e.modifierFlags & NSEventModifierFlagControl) {
@@ -411,8 +430,8 @@ struct Spring {
   } else if (p.y < NSMaxY(garden) && p.x >= NSMaxX(garden)) {
     if (p.y < NSMinY(garden) + 28 && p.x > self.bounds.size.width - 56)
       self.onReload();
-    else if (self.threads.count > 3) {
-      _page = (_page + 1) % ((self.threads.count + 2) / 3);
+    else if (self.threadPageCount > 1) {
+      _page = (_page + 1) % self.threadPageCount;
       self.needsDisplay = YES;
     }
   } else if (p.y < NSMaxY(garden))
@@ -426,14 +445,14 @@ struct Spring {
     return nil;
   if (NSPointInRect(p, self.threadRect)) {
     NSRange range = self.visibleThreads;
-    if (!range.length)
+    NSUInteger row = (p.y - NSMinY(self.threadRect)) / threadRowHeight;
+    if (row >= range.length)
       return nil;
-    NSUInteger row =
-        MIN(range.length - 1,
-            (NSUInteger)((p.y - NSMinY(self.threadRect)) * range.length / 80));
     NSDictionary *entry = self.threads[range.location + row];
-    return [NSString stringWithFormat:@"%@ · %@\n%@", entry[@"provider"],
-                                      entry[@"state"], entry[@"title"]];
+    NSString *title = threadLabel(entry);
+    return [entry[@"state"] isEqual:@"waiting"]
+               ? [title stringByAppendingString:@" · Waiting"]
+               : title;
   }
   const emerald::ProviderUsage *providers[] = {&_usage.codex, &_usage.claude,
                                                &_usage.antigravity};
@@ -826,9 +845,9 @@ static NSString *clockLabel(double seconds) {
   CGFloat x = NSMinX(list), width = NSWidth(list);
   NSRange range = self.visibleThreads;
   NSString *heading = @"Threads";
-  if (self.threads.count > 3)
+  if (self.threadPageCount > 1)
     heading = [NSString stringWithFormat:@"Threads   %lu/%lu  ›", _page + 1,
-                                         (self.threads.count + 2) / 3];
+                                         self.threadPageCount];
   label(heading, NSMakeRect(x, h + 10, width - 30, 17), 12, rgb(0xccccd3));
   NSString *status = !_usage.live       ? @"DEMO"
                      : _usage.offline   ? @"OFFLINE"
@@ -851,23 +870,11 @@ static NSString *clockLabel(double seconds) {
     NSColor *titleColor = colors[entry[@"provider"]] ?: NSColor.whiteColor;
     BOOL waiting = [entry[@"state"] isEqual:@"waiting"];
     NSColor *accent = rgb(waiting ? 0xffcd79 : 0x73ffc5);
-    CGFloat y = NSMinY(list) + i * 80.0 / range.length;
+    CGFloat y = NSMinY(list) + i * threadRowHeight;
     [accent setFill];
-    [[NSBezierPath
-        bezierPathWithOvalInRect:NSMakeRect(x, y + (range.length == 3 ? 10 : 6),
-                                            6, 6)] fill];
-    if (range.length < 3) {
-      NSString *detail =
-          [NSString stringWithFormat:@"%@ · %@", entry[@"provider"],
-                                     waiting ? @"Waiting" : @"Running"];
-      label(detail, NSMakeRect(x + 12, y + 1, width - 12, 16), 11, accent);
-      label(entry[@"title"],
-            NSMakeRect(x, y + 18, width, range.length == 1 ? 59 : 20),
-            range.length == 1 ? 14 : 13, titleColor, range.length == 1);
-    } else {
-      label(entry[@"title"], NSMakeRect(x + 12, y + 4, width - 12, 19), 13,
-            titleColor);
-    }
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, y + 7, 6, 6)] fill];
+    label(threadLabel(entry), NSMakeRect(x + 12, y + 1, width - 12, 19), 13,
+          titleColor);
   }
   const emerald::ProviderUsage providers[] = {_usage.codex, _usage.claude,
                                               _usage.antigravity};
