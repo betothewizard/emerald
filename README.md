@@ -77,6 +77,8 @@ Run `./scripts/menubar --dmg` on Apple Silicon with Python 3 installed. The scri
 
 The app targets macOS 13 or later. This build uses an ad-hoc signature and has no Apple notarization. Gatekeeper may block it on another Mac.
 
+Right-click the notch or menu bar icon and choose **Check for Updates…**. On the second launch, [Sparkle](https://sparkle-project.org/) asks whether to check automatically. You can change this in the same menu. Only DMG builds include the updater. See [Signing updates](docs/updates.md) for release instructions.
+
 ### Now Playing
 
 Open the music tab to see what’s playing on your Mac, including YouTube in Chrome. No extension required. macOS selects the player. If a track button is unavailable and the player supports seeking, that button skips 15 seconds instead.

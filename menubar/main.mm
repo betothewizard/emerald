@@ -2,6 +2,9 @@
 #import "Integrations.h"
 #import "Notch.h"
 #import <Cocoa/Cocoa.h>
+#ifdef EMERALD_UPDATES
+#import <Sparkle/Sparkle.h>
+#endif
 
 #include "defaults.hpp"
 #include "pet_sprite.hpp"
@@ -433,6 +436,9 @@ int run_headless_test() {
 @property(nonatomic, strong) EmeraldSceneView *sceneView;
 @property(nonatomic, strong) NSTimer *renderTimer;
 @property(nonatomic, strong) NSTask *companionTask;
+#ifdef EMERALD_UPDATES
+@property(nonatomic, strong) SPUStandardUpdaterController *updates;
+#endif
 @property(nonatomic, assign) BOOL demoMode;
 @property(nonatomic, assign) int skyIndex;
 @property(nonatomic, copy) NSString *companionAddr;
@@ -831,6 +837,12 @@ int run_headless_test() {
              name:NSApplicationDidChangeScreenParametersNotification
            object:nil];
   [self placeSurface:nil];
+#ifdef EMERALD_UPDATES
+  if (!self.demoMode)
+    self.updates =
+        [[SPUStandardUpdaterController alloc] initWithUpdaterDelegate:nil
+                                                   userDriverDelegate:nil];
+#endif
   if (!self.demoMode) {
     // Migrate only integrations that the user already enabled. Never trust
     // a hook on their behalf or re-enable a removed Stop hook.
@@ -912,6 +924,14 @@ int run_headless_test() {
   }
 }
 
+#ifdef EMERALD_UPDATES
+- (void)toggleUpdateChecks:(id)sender {
+  SPUUpdater *updater = self.updates.updater;
+  updater.automaticallyChecksForUpdates =
+      !updater.automaticallyChecksForUpdates;
+}
+#endif
+
 - (void)showContextMenu {
   NSMenu *menu = [[NSMenu alloc] init];
 
@@ -950,6 +970,23 @@ int run_headless_test() {
   [menu addItem:renameItem];
 
   [menu addItem:[NSMenuItem separatorItem]];
+#ifdef EMERALD_UPDATES
+  if (self.updates) {
+    [menu addItemWithTitle:@"Check for Updates…"
+                    action:@selector(checkForUpdates:)
+             keyEquivalent:@""]
+        .target = self.updates;
+    NSMenuItem *automatic =
+        [menu addItemWithTitle:@"Automatically Check for Updates"
+                        action:@selector(toggleUpdateChecks:)
+                 keyEquivalent:@""];
+    automatic.target = self;
+    automatic.state = self.updates.updater.automaticallyChecksForUpdates
+                          ? NSControlStateValueOn
+                          : NSControlStateValueOff;
+    [menu addItem:NSMenuItem.separatorItem];
+  }
+#endif
   NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Emerald"
                                                     action:@selector(terminate:)
                                              keyEquivalent:@"q"];

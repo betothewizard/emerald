@@ -37,9 +37,13 @@ if [[ "$mode" == dmg && "$(uname -m)" != arm64 ]]; then
   exit 1
 fi
 
+updates=OFF
+if [[ "$mode" == dmg ]]; then
+  updates=ON
+fi
 version=$(plutil -extract CFBundleShortVersionString raw menubar/Info.plist)
 minimum=$(plutil -extract LSMinimumSystemVersion raw menubar/Info.plist)
-cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON \
+cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON -DEMERALD_UPDATES="$updates" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$minimum" -DCMAKE_OSX_ARCHITECTURES="$(uname -m)"
 cmake --build build/menubar --parallel 6
 
@@ -68,6 +72,11 @@ adapter="build/menubar/_deps/mediaremote"
 ditto "${adapter}-build/MediaRemoteAdapter.framework" "$app_dir/Contents/Frameworks/MediaRemoteAdapter.framework"
 cp "${adapter}-src/bin/mediaremote-adapter.pl" "$app_dir/Contents/Resources/"
 cp "${adapter}-src/LICENSE" "$app_dir/Contents/Resources/MediaRemoteAdapter-LICENSE"
+if [[ "$updates" == ON ]]; then
+  sparkle=build/menubar/_deps/sparkle-src
+  ditto "$sparkle/Sparkle.framework" "$app_dir/Contents/Frameworks/Sparkle.framework"
+  cp "$sparkle/LICENSE" "$app_dir/Contents/Resources/Sparkle-LICENSE"
+fi
 cp menubar/Info.plist "${app_dir}/Contents/Info.plist"
 cp build/menubar/menubar/emerald-menubar "${macos_dir}/emerald-menubar"
 (cd companion && go build -trimpath -ldflags "-s -w -X main.releaseVersion=$version" -o "${macos_dir}/emerald" ./cmd/emerald)
