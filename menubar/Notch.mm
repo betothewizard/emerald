@@ -100,8 +100,7 @@ struct Spring {
   BOOL _music;
   BOOL _inside;
   BOOL _suppressHoverOpen;
-  CADisplayLink *_link;
-  NSTimer *_fallback;
+  id _motionTimer; // CADisplayLink on macOS 14+, NSTimer on Ventura.
   CFTimeInterval _lastTick;
   NSRect _compact;
   id _outside;
@@ -248,10 +247,8 @@ struct Spring {
     [self startMotion];
 }
 - (void)stopMotion {
-  [_link invalidate];
-  _link = nil;
-  [_fallback invalidate];
-  _fallback = nil;
+  [_motionTimer invalidate];
+  _motionTimer = nil;
 }
 - (void)startMotion {
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
@@ -260,19 +257,21 @@ struct Spring {
     [self finishMotion];
     return;
   }
-  if (_link || _fallback)
+  if (_motionTimer)
     return;
   _lastTick = CACurrentMediaTime();
   if (@available(macOS 14.0, *)) {
-    _link = [self displayLinkWithTarget:self selector:@selector(stepMotion:)];
-    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    CADisplayLink *link = [self displayLinkWithTarget:self
+                                             selector:@selector(stepMotion:)];
+    _motionTimer = link;
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   } else {
-    _fallback = [NSTimer timerWithTimeInterval:1.0 / 60
-                                        target:self
-                                      selector:@selector(stepMotion:)
-                                      userInfo:nil
-                                       repeats:YES];
-    [NSRunLoop.mainRunLoop addTimer:_fallback forMode:NSRunLoopCommonModes];
+    _motionTimer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                           target:self
+                                         selector:@selector(stepMotion:)
+                                         userInfo:nil
+                                          repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:_motionTimer forMode:NSRunLoopCommonModes];
   }
 }
 - (void)stepMotion:(id)sender {

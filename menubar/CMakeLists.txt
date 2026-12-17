@@ -19,6 +19,10 @@ FetchContent_Declare(mediaremote
   URL https://codeload.github.com/ungive/mediaremote-adapter/tar.gz/refs/tags/v0.9.1
   URL_HASH SHA256=f8f5e10fe179740d33fe5f70742e8fd042a2879241877e750be6c74c13a0e385)
 FetchContent_MakeAvailable(mediaremote)
+# Upstream defaults to a universal framework, even for a single-arch app.
+if(CMAKE_OSX_ARCHITECTURES)
+  set_property(TARGET MediaRemoteAdapter PROPERTY OSX_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}")
+endif()
 set_target_properties(MediaRemoteAdapterTestClient PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 add_executable(emerald-menubar main.mm AgentMonitor.mm Integrations.mm NowPlaying.mm Notch.mm NotchSpace.mm ../display/scene.cpp)

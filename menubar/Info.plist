@@ -11,7 +11,9 @@
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Emerald</string>
+  <string>emerald</string>
+  <key>CFBundleIconFile</key>
+  <string>emerald.icns</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

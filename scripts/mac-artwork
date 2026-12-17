@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/emerald.iconset
+xcrun clang++ -std=c++17 -fobjc-arc -framework AppKit -Idisplay \
+  menubar/packaging/artwork.mm -o build/mac-artwork
+build/mac-artwork
+iconutil -c icns build/emerald.iconset -o build/emerald.icns

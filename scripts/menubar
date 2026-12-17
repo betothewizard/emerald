@@ -17,6 +17,10 @@ while [[ $# -gt 0 ]]; do
       mode="test"
       shift
       ;;
+    --dmg)
+      mode="dmg"
+      shift
+      ;;
     --build-only)
       mode="build"
       shift
@@ -28,7 +32,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON
+if [[ "$mode" == dmg && "$(uname -m)" != arm64 ]]; then
+  echo "Build the DMG on Apple Silicon in a native terminal." >&2
+  exit 1
+fi
+
+version=$(plutil -extract CFBundleShortVersionString raw menubar/Info.plist)
+minimum=$(plutil -extract LSMinimumSystemVersion raw menubar/Info.plist)
+cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$minimum" -DCMAKE_OSX_ARCHITECTURES="$(uname -m)"
 cmake --build build/menubar --parallel 6
 
 if [[ "$mode" == "test" ]]; then
@@ -39,9 +51,18 @@ if [[ "$mode" == "test" ]]; then
 fi
 
 # Package a self-contained Emerald.app bundle (menu bar app + Go companion).
-app_dir="build/Emerald.app"
+app_dir="$PWD/build/Emerald.app"
+if [[ "$mode" == dmg ]]; then
+  # Never ship files left over from a developer's local app bundle.
+  staging=$(mktemp -d "$PWD/build/dmg.XXXXXXXX")
+  trap 'rm -rf "$staging"' EXIT
+  app_dir="$staging/emerald.app"
+fi
 macos_dir="${app_dir}/Contents/MacOS"
 mkdir -p "$macos_dir" "$app_dir/Contents/Resources"
+./scripts/mac-artwork
+cp build/emerald.icns "$app_dir/Contents/Resources/"
+cp build/menubar/_deps/lvgl-src/LICENCE.txt "$app_dir/Contents/Resources/LVGL-LICENSE"
 cp menubar/done.wav menubar/chime "$app_dir/Contents/Resources/"
 adapter="build/menubar/_deps/mediaremote"
 ditto "${adapter}-build/MediaRemoteAdapter.framework" "$app_dir/Contents/Frameworks/MediaRemoteAdapter.framework"
@@ -49,8 +70,17 @@ cp "${adapter}-src/bin/mediaremote-adapter.pl" "$app_dir/Contents/Resources/"
 cp "${adapter}-src/LICENSE" "$app_dir/Contents/Resources/MediaRemoteAdapter-LICENSE"
 cp menubar/Info.plist "${app_dir}/Contents/Info.plist"
 cp build/menubar/menubar/emerald-menubar "${macos_dir}/emerald-menubar"
-(cd companion && go build -o "../${macos_dir}/emerald" ./cmd/emerald)
+(cd companion && go build -trimpath -ldflags "-s -w -X main.releaseVersion=$version" -o "${macos_dir}/emerald" ./cmd/emerald)
 chmod +x "${macos_dir}/emerald-menubar" "${macos_dir}/emerald"
+
+codesign --force --sign - "$macos_dir/emerald"
+codesign --force --sign - "$app_dir"
+codesign --verify --deep --strict "$app_dir"
+
+if [[ "$mode" == dmg ]]; then
+  ./scripts/package-dmg "$app_dir" "$version"
+  exit 0
+fi
 
 if [[ "$mode" == "build" ]]; then
   echo "Built ${app_dir}"
@@ -77,8 +107,8 @@ JS
   fi
 fi
 if [[ ${#app_args[@]} -gt 0 ]]; then
-  open -a "$PWD/${app_dir}" --args "${app_args[@]}"
+  open -a "$app_dir" --args "${app_args[@]}"
 else
-  open -a "$PWD/${app_dir}"
+  open -a "$app_dir"
 fi
 echo "emerald is running. Click the notch or the menu bar sprout."

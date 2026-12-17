@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Called by scripts/menubar --dmg with a clean, signed staging bundle.
+set -euo pipefail
+app=$1
+version=$2
+name="emerald-$version-arm64.dmg"
+tools=build/dmg-tools/bin
+if [[ ! -x "$tools/python" ]]; then
+  python3 -m venv build/dmg-tools
+fi
+"$tools/python" -m pip install --disable-pip-version-check -q \
+  dmgbuild==1.6.7 ds_store==1.3.4 mac_alias==2.2.4
+"$tools/dmgbuild" -s menubar/packaging/dmg.py -D "app=$app" emerald "build/$name"
+hdiutil verify -quiet "build/$name"
+
+mount=$(mktemp -d "$PWD/build/verify.XXXXXXXX")
+trap 'rmdir "$mount"' EXIT
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "build/$name"
+trap 'hdiutil detach -quiet "$mount"; rmdir "$mount"' EXIT
+[[ $(readlink "$mount/Applications") == /Applications ]]
+[[ -s "$mount/.background.tiff" && -s "$mount/.DS_Store" ]]
+bundle="$mount/emerald.app"
+codesign --verify --deep --strict "$bundle"
+for bin in "$bundle"/Contents/MacOS/* "$bundle/Contents/Frameworks/MediaRemoteAdapter.framework/MediaRemoteAdapter"; do
+  [[ $(lipo -archs "$bin") == arm64 ]]
+done
+[[ $("$bundle/Contents/MacOS/emerald" --version) == "emerald $version" ]]
+"$bundle/Contents/MacOS/emerald-menubar" --test
+(cd build && shasum -a 256 "$name" > "$name.sha256")
+echo "Verified build/$name"
