@@ -97,6 +97,7 @@ struct Spring {
   NotchSpace *_space;
   CALayer *_shadow;
   Spring _reveal, _hover;
+  BOOL _music;
   BOOL _inside;
   BOOL _suppressHoverOpen;
   CADisplayLink *_link;
@@ -183,6 +184,22 @@ struct Spring {
 }
 - (void)resetCursorRects {
   NSRect clickable = self.bounds;
+  if (_expanded && _music) {
+    NSCursor *hand = NSCursor.pointingHandCursor;
+    CGFloat h = _compact.size.height;
+    [self addCursorRect:NSMakeRect(29, 0, 76, h) cursor:hand];
+    NSDictionary *track = self.player.track;
+    if ([track[@"seek"] boolValue] && [track[@"duration"] doubleValue] > 0)
+      [self addCursorRect:NSInsetRect(self.timeline, 0, -8) cursor:hand];
+    for (int k : {-1, 0, 1}) {
+      NSString *action = [self.player actionForButton:k];
+      if (action)
+        [self addCursorRect:NSMakeRect(NSMidX(self.timeline) + k * 66 - 23,
+                                       h + 120, 46, 46)
+                     cursor:hand];
+    }
+    return;
+  }
   if (_expanded)
     clickable.size.height = NSMaxY(self.gardenRect);
   [self addCursorRect:clickable cursor:NSCursor.pointingHandCursor];
@@ -374,6 +391,16 @@ struct Spring {
     return;
   }
   NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+  if (p.y < _compact.size.height && p.x >= 29 && p.x <= 105) {
+    _music = p.x >= 67;
+    [_panel invalidateCursorRectsForView:self];
+    self.needsDisplay = YES;
+    return;
+  }
+  if (_music) {
+    [self musicClick:p];
+    return;
+  }
   NSRect garden = self.gardenRect;
   if (NSPointInRect(p, garden)) {
     if (p.y < NSMinY(garden) + 26) {
@@ -396,6 +423,8 @@ struct Spring {
     stringForToolTip:(NSToolTipTag)tag
                point:(NSPoint)p
             userData:(void *)data {
+  if (_music)
+    return nil;
   if (NSPointInRect(p, self.threadRect)) {
     NSRange range = self.visibleThreads;
     if (!range.length)
@@ -512,6 +541,167 @@ struct Spring {
     [_shadowPanel orderFrontRegardless];
 }
 
+- (void)drawSymbol:(NSString *)symbol
+                 x:(CGFloat)x
+                 y:(CGFloat)y
+              size:(CGFloat)size
+             color:(NSColor *)color {
+  NSImage *image = [NSImage imageWithSystemSymbolName:symbol
+                             accessibilityDescription:nil];
+  if (!image)
+    return;
+  NSImage *icon =
+      [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration
+                                              configurationWithPaletteColors:@[
+                                                color
+                                              ]]];
+  CGFloat k = size / MAX(icon.size.width, icon.size.height);
+  [icon drawInRect:NSMakeRect(x - icon.size.width * k / 2,
+                              y - icon.size.height * k / 2, icon.size.width * k,
+                              icon.size.height * k)
+            fromRect:NSZeroRect
+           operation:NSCompositingOperationSourceOver
+            fraction:1
+      respectFlipped:YES
+               hints:nil];
+}
+- (void)drawTabs {
+  for (int i = 0; i < 2; i++) {
+    CGFloat x = 48 + i * 38, y = _compact.size.height / 2;
+    if (i == _music) {
+      [rgb(0x18342d) setFill];
+      [[NSBezierPath
+          bezierPathWithRoundedRect:NSMakeRect(x - 17, y - 12, 34, 24)
+                            xRadius:12
+                            yRadius:12] fill];
+    }
+    [self drawSymbol:i ? @"music.note" : @"house.fill"
+                   x:x
+                   y:y
+                size:14
+               color:i == _music ? rgb(0x73ffc5) : rgb(0xb2b2bd)];
+  }
+}
+- (void)drawCover:(NSRect)rect {
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext.imageInterpolation =
+      NSImageInterpolationHigh;
+  CGFloat radius = MIN(15, rect.size.height / 4);
+  [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius
+                                   yRadius:radius] addClip];
+  NSImage *art = self.player.art;
+  if (art.size.width > 0 && art.size.height > 0) {
+    CGFloat ratio = MIN(art.size.width / rect.size.width,
+                        art.size.height / rect.size.height);
+    NSSize size = NSMakeSize(rect.size.width * ratio, rect.size.height * ratio);
+    [art drawInRect:rect
+              fromRect:NSMakeRect((art.size.width - size.width) / 2,
+                                  (art.size.height - size.height) / 2,
+                                  size.width, size.height)
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:YES
+                 hints:nil];
+  } else {
+    [rgb(0x172c26) setFill];
+    NSRectFill(rect);
+    [self drawSymbol:@"music.note"
+                   x:NSMidX(rect)
+                   y:NSMidY(rect)
+                size:rect.size.height * .32
+               color:rgb(0x73ffc5)];
+  }
+  [NSGraphicsContext restoreGraphicsState];
+}
+static NSString *clockLabel(double seconds) {
+  NSInteger s = (NSInteger)std::clamp(seconds, 0., 3599999.);
+  return s >= 3600 ? [NSString stringWithFormat:@"%ld:%02ld:%02ld", s / 3600,
+                                                s / 60 % 60, s % 60]
+                   : [NSString stringWithFormat:@"%ld:%02ld", s / 60, s % 60];
+}
+- (NSRect)timeline {
+  return NSMakeRect(298, _compact.size.height + 88, NSWidth(self.bounds) - 330,
+                    6);
+}
+- (void)drawMusic {
+  CGFloat h = _compact.size.height, w = NSWidth(self.bounds);
+  NSDictionary *track = self.player.track;
+  if (!track) {
+    [self drawSymbol:@"music.note"
+                   x:w / 2
+                   y:h + 40
+                size:30
+               color:rgb(0x73ffc5)];
+    text(self.player.unavailable ? @"Now Playing unavailable"
+                                 : @"Nothing playing",
+         w / 2, h + 68, 16, NSColor.whiteColor);
+    if (!self.player.unavailable)
+      text(@"Play music or a video on your Mac.", w / 2, h + 94, 13,
+           rgb(0xaaaab4));
+    return;
+  }
+  [self drawCover:NSMakeRect(28, h + 20, 248, 140)];
+  label(track[@"title"], NSMakeRect(298, h + 9, w - 330, 44), 16,
+        NSColor.whiteColor, YES);
+  label(track[@"artist"], NSMakeRect(298, h + 56, w - 330, 20), 13,
+        rgb(0xb5b5bf));
+  double position = self.player.position,
+         duration = [track[@"duration"] doubleValue];
+  NSRect rail = self.timeline;
+  [rgb(0x323238) setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:rail xRadius:3 yRadius:3] fill];
+  if (duration > 0) {
+    rail.size.width *= std::clamp(position / duration, 0., 1.);
+    [rgb(0x73ffc5) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:rail xRadius:3 yRadius:3] fill];
+  }
+  text(clockLabel(position), 318, h + 101, 11, rgb(0xb5b5bf));
+  text(duration > 0 ? clockLabel(duration) : @"–:––", w - 52, h + 101, 11,
+       rgb(0xb5b5bf));
+  CGFloat mid = NSMidX(self.timeline);
+  [([track[@"toggle"] boolValue] ? NSColor.whiteColor : rgb(0x56565c)) setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(mid - 22, h + 121, 44, 44)]
+      fill];
+  [self drawSymbol:[track[@"playing"] boolValue] ? @"pause.fill" : @"play.fill"
+                 x:mid
+                 y:h + 143
+              size:19
+             color:NSColor.blackColor];
+  for (int k : {-1, 1}) {
+    NSString *action = [self.player actionForButton:k];
+    NSString *symbol = k < 0 ? @"backward.end.fill" : @"forward.end.fill";
+    if ([action isEqual:@"rewind"])
+      symbol = @"gobackward.15";
+    if ([action isEqual:@"forward"])
+      symbol = @"goforward.15";
+    [self drawSymbol:symbol
+                   x:mid + k * 66
+                   y:h + 143
+                size:20
+               color:action ? NSColor.whiteColor : rgb(0x56565c)];
+  }
+}
+- (void)musicClick:(NSPoint)p {
+  CGFloat h = _compact.size.height;
+  NSDictionary *track = self.player.track;
+  if (!track)
+    return;
+  NSRect rail = self.timeline;
+  if (NSPointInRect(p, NSInsetRect(rail, 0, -8)) &&
+      [track[@"duration"] doubleValue] > 0)
+    [self.player command:@"seek"
+                fraction:(p.x - rail.origin.x) / NSWidth(rail)];
+  if (fabs(p.y - h - 143) > 23)
+    return;
+  for (int k : {-1, 0, 1}) {
+    if (fabs(p.x - NSMidX(rail) - 66 * k) > 23)
+      continue;
+    NSString *action = [self.player actionForButton:k];
+    if (action)
+      [self.player command:action fraction:0];
+  }
+}
+
 - (void)drawRect:(NSRect)dirty {
   const CGFloat h = _compact.size.height;
   const CGFloat t = _reveal.value;
@@ -544,13 +734,20 @@ struct Spring {
     CGContextTranslateCTM(ctx, l, 0);
     CGContextSetAlpha(ctx, 1 - t / 0.35);
     CGContextBeginTransparencyLayer(ctx, nullptr);
-    [self.sprite drawInRect:NSMakeRect(3, (h - 32) / 2, 32, 32)
-                   fromRect:NSZeroRect
-                  operation:NSCompositingOperationSourceOver
-                   fraction:1
-             respectFlipped:YES
-                      hints:nil];
-    if (self.codingPreview || _activity.running) {
+    BOOL musicIdle =
+        self.player.art && [self.player.track[@"playing"] boolValue] &&
+        !_activity.running && !_activity.waiting &&
+        _activity.pulse == emerald::Pulse::None && !self.codingPreview;
+    if (musicIdle)
+      [self drawCover:NSMakeRect(7, (h - 22) / 2, 23, 22)];
+    else
+      [self.sprite drawInRect:NSMakeRect(3, (h - 32) / 2, 32, 32)
+                     fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver
+                     fraction:1
+               respectFlipped:YES
+                        hints:nil];
+    if (!musicIdle && (self.codingPreview || _activity.running)) {
       [rgb(0xb5b6ec) setFill];
       NSRectFill(NSMakeRect(6, h / 2, 3, 7));
       NSRectFill(NSMakeRect(29, h / 2, 3, 7));
@@ -571,6 +768,12 @@ struct Spring {
         CGFloat bar = 4 + (i * 4 + phase * 2) % 9;
         NSRectFill(NSMakeRect(w - 18 + i * 4, floor((h - bar) / 2), 2, bar));
       }
+    } else if (musicIdle) {
+      [self drawSymbol:@"waveform"
+                     x:w - 19
+                     y:h / 2
+                  size:17
+                 color:rgb(0x73ffc5)];
     } else if (_activity.pulse != emerald::Pulse::None) {
       BOOL failed = _activity.pulse == emerald::Pulse::Failed;
       text(failed ? @"!" : @"✓", w - 19, h / 2 - 10, 16,
@@ -594,6 +797,12 @@ struct Spring {
                         h * (1 - scale));
   CGContextScaleCTM(ctx, scale, scale);
   w = self.bounds.size.width;
+  [self drawTabs];
+  if (_music) {
+    [self drawMusic];
+    CGContextEndTransparencyLayer(ctx);
+    return;
+  }
   NSRect garden = self.gardenRect;
   [NSGraphicsContext saveGraphicsState];
   [[NSBezierPath bezierPathWithRoundedRect:garden xRadius:14
@@ -632,8 +841,15 @@ struct Spring {
   if (!range.length)
     label(@"No active threads", NSMakeRect(x, h + 58, width, 18), 13,
           rgb(0x93939d));
+  NSArray *names = @[ @"Codex", @"Claude", @"Antigravity" ];
+  NSDictionary *colors = @{
+    @"Codex" : rgb(0xc7c7cc),
+    @"Claude" : rgb(0xffb488),
+    @"Antigravity" : rgb(0xc4a2ff)
+  };
   for (NSUInteger i = 0; i < range.length; i++) {
     NSDictionary *entry = self.threads[range.location + i];
+    NSColor *titleColor = colors[entry[@"provider"]] ?: NSColor.whiteColor;
     BOOL waiting = [entry[@"state"] isEqual:@"waiting"];
     NSColor *accent = rgb(waiting ? 0xffcd79 : 0x73ffc5);
     CGFloat y = NSMinY(list) + i * 80.0 / range.length;
@@ -648,19 +864,17 @@ struct Spring {
       label(detail, NSMakeRect(x + 12, y + 1, width - 12, 16), 11, accent);
       label(entry[@"title"],
             NSMakeRect(x, y + 18, width, range.length == 1 ? 59 : 20),
-            range.length == 1 ? 14 : 13, NSColor.whiteColor, range.length == 1);
+            range.length == 1 ? 14 : 13, titleColor, range.length == 1);
     } else {
       label(entry[@"title"], NSMakeRect(x + 12, y + 4, width - 12, 19), 13,
-            NSColor.whiteColor);
+            titleColor);
     }
   }
   const emerald::ProviderUsage providers[] = {_usage.codex, _usage.claude,
                                               _usage.antigravity};
-  NSArray *names = @[ @"Codex", @"Claude", @"Antigravity" ];
-  int colors[] = {0x6ae7b6, 0xffb488, 0xc4a2ff};
   for (int column = 0; column < 3; column++) {
     const auto &provider = providers[column];
-    NSColor *accent = rgb(colors[column]);
+    NSColor *accent = colors[names[column]];
     NSRect first = [self quotaRow:0 provider:column];
     label(names[column],
           NSMakeRect(NSMinX(first), NSMinY(first) - 18, NSWidth(first), 17), 12,
