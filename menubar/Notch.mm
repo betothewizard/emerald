@@ -841,8 +841,15 @@ static NSString *clockLabel(double seconds) {
   if (!range.length)
     label(@"No active threads", NSMakeRect(x, h + 58, width, 18), 13,
           rgb(0x93939d));
+  NSArray *names = @[ @"Codex", @"Claude", @"Antigravity" ];
+  NSDictionary *colors = @{
+    @"Codex" : rgb(0xc7c7cc),
+    @"Claude" : rgb(0xffb488),
+    @"Antigravity" : rgb(0xc4a2ff)
+  };
   for (NSUInteger i = 0; i < range.length; i++) {
     NSDictionary *entry = self.threads[range.location + i];
+    NSColor *titleColor = colors[entry[@"provider"]] ?: NSColor.whiteColor;
     BOOL waiting = [entry[@"state"] isEqual:@"waiting"];
     NSColor *accent = rgb(waiting ? 0xffcd79 : 0x73ffc5);
     CGFloat y = NSMinY(list) + i * 80.0 / range.length;
@@ -857,19 +864,17 @@ static NSString *clockLabel(double seconds) {
       label(detail, NSMakeRect(x + 12, y + 1, width - 12, 16), 11, accent);
       label(entry[@"title"],
             NSMakeRect(x, y + 18, width, range.length == 1 ? 59 : 20),
-            range.length == 1 ? 14 : 13, NSColor.whiteColor, range.length == 1);
+            range.length == 1 ? 14 : 13, titleColor, range.length == 1);
     } else {
       label(entry[@"title"], NSMakeRect(x + 12, y + 4, width - 12, 19), 13,
-            NSColor.whiteColor);
+            titleColor);
     }
   }
   const emerald::ProviderUsage providers[] = {_usage.codex, _usage.claude,
                                               _usage.antigravity};
-  NSArray *names = @[ @"Codex", @"Claude", @"Antigravity" ];
-  int colors[] = {0xc7c7cc, 0xffb488, 0xc4a2ff};
   for (int column = 0; column < 3; column++) {
     const auto &provider = providers[column];
-    NSColor *accent = rgb(colors[column]);
+    NSColor *accent = colors[names[column]];
     NSRect first = [self quotaRow:0 provider:column];
     label(names[column],
           NSMakeRect(NSMinX(first), NSMinY(first) - 18, NSWidth(first), 17), 12,
