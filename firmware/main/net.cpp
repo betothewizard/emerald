@@ -1,5 +1,7 @@
 #include "net.hpp"
+#include "hw.hpp"
 #include "setup.hpp"
+#include "speaker.hpp"
 #include "usage_json.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -29,6 +31,7 @@ char mac_certificate[1024]{};
 SemaphoreHandle_t state_mutex = nullptr;
 TaskHandle_t poller_task = nullptr;
 std::atomic<bool> wifi_connected{false};
+std::atomic<unsigned> disconnects{0};
 std::atomic<bool> sntp_started{false};
 std::atomic<bool> force_refresh{false};
 
@@ -47,6 +50,7 @@ void wifi_event_handler(void *, esp_event_base_t base, int32_t id, void *) {
     esp_wifi_connect();
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     wifi_connected.store(false);
+    ++disconnects;
     esp_wifi_connect();
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     wifi_connected.store(true);
@@ -81,14 +85,14 @@ esp_err_t http_event_handler(esp_http_client_event_t *evt) {
   return ESP_OK;
 }
 
-bool fetch_companion(bool post_refresh, std::string &body_out) {
-  const std::string url = build_url(post_refresh ? "/v1/refresh" : "/v1/usage");
-  HttpBodySink sink;
+esp_http_client_handle_t companion_client(const std::string &url,
+                                          HttpBodySink &sink, int timeout,
+                                          bool post_refresh = false) {
 
   esp_http_client_config_t cfg = {};
   cfg.url = url.c_str();
   cfg.method = post_refresh ? HTTP_METHOD_POST : HTTP_METHOD_GET;
-  cfg.timeout_ms = post_refresh ? 20000 : 5000;
+  cfg.timeout_ms = timeout;
   cfg.disable_auto_redirect = true;
   cfg.event_handler = http_event_handler;
   cfg.user_data = &sink;
@@ -99,13 +103,27 @@ bool fetch_companion(bool post_refresh, std::string &body_out) {
 
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (!client)
-    return false;
+    return nullptr;
 
   if (std::strlen(settings.token) > 0) {
     std::string auth = std::string("Bearer ") + settings.token;
-    esp_http_client_set_header(client, "Authorization", auth.c_str());
+    if (esp_http_client_set_header(client, "Authorization", auth.c_str()) !=
+        ESP_OK) {
+      esp_http_client_cleanup(client);
+      return nullptr;
+    }
   }
 
+  return client;
+}
+
+bool fetch_companion(bool post_refresh, std::string &body_out) {
+  HttpBodySink sink;
+  auto client =
+      companion_client(build_url(post_refresh ? "/v1/refresh" : "/v1/usage"),
+                       sink, post_refresh ? 20000 : 5000, post_refresh);
+  if (!client)
+    return false;
   esp_err_t err = esp_http_client_perform(client);
   int status = esp_http_client_get_status_code(client);
   esp_http_client_cleanup(client);
@@ -116,7 +134,68 @@ bool fetch_companion(bool post_refresh, std::string &body_out) {
   return true;
 }
 
+// Keep the long poll open during playback and never block LVGL or usage.
+void speaker_loop(void *) {
+  for (;;) {
+    // Coalesce bursts to one pending chime. Ignore work from an old connection.
+    uint32_t epoch = 0;
+    xTaskNotifyWait(0, UINT32_MAX, &epoch, portMAX_DELAY);
+    if (wifi_connected && epoch == disconnects.load() &&
+        play_chime(hw_i2c_bus())) {
+      ESP_LOGI(kTag, "Chime sent");
+    } else {
+      ESP_LOGW(kTag, "Chime skipped");
+    }
+  }
+}
+
+void chime_loop(void *arg) {
+  auto speaker = static_cast<TaskHandle_t>(arg);
+  const auto url = build_url("/v1/chime");
+  for (;;) {
+    if (!wifi_connected.load()) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    const auto epoch = disconnects.load();
+    HttpBodySink sink;
+    auto client = companion_client(url, sink, 27000);
+    if (client) {
+      while (wifi_connected.load() && epoch == disconnects.load()) {
+        sink.body.clear();
+        if (esp_http_client_perform(client) != ESP_OK || sink.overflow)
+          break;
+        const auto status = esp_http_client_get_status_code(client);
+        if (status == 204)
+          continue;
+        if (status != 200 || sink.body != "done")
+          break;
+        if (wifi_connected.load() && epoch == disconnects.load()) {
+          xTaskNotify(speaker, epoch, eSetValueWithOverwrite);
+        }
+      }
+      esp_http_client_cleanup(client);
+    }
+    vTaskDelay(pdMS_TO_TICKS(5000));
+  }
+}
+
+void start_chimes() {
+  TaskHandle_t speaker = nullptr;
+  if (xTaskCreate(speaker_loop, "speaker", 5120, nullptr, 4, &speaker) !=
+      pdPASS) {
+    ESP_LOGW(kTag, "No memory for speaker");
+    return;
+  }
+  if (xTaskCreate(chime_loop, "chime_net", 10240, speaker, 3, nullptr) !=
+      pdPASS) {
+    vTaskDelete(speaker);
+    ESP_LOGW(kTag, "No memory for chime connection");
+  }
+}
+
 void poller_loop(void *) {
+  bool chimes_started = false;
   const TickType_t poll_ticks =
       pdMS_TO_TICKS(CONFIG_EMERALD_POLL_INTERVAL_SEC * 1000);
   for (;;) {
@@ -142,6 +221,10 @@ void poller_loop(void *) {
 
     emerald::DashboardUsage parsed;
     bool parsed_ok = ok && emerald::parse_bundle_json(body, now_unix, parsed);
+    if (parsed_ok && !chimes_started && settings.token[0]) {
+      start_chimes();
+      chimes_started = true;
+    }
     static bool live = false;
     if (parsed_ok != live || do_refresh) {
       ESP_LOGI(kTag, "Companion %s", parsed_ok ? "live" : "unavailable");

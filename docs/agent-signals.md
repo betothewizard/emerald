@@ -12,7 +12,7 @@ The expanded notch shows active T3 thread titles, newest run first. Titles stay 
 
 The Mac app sends run status and IDs through a private pipe. CLI helpers send metadata over a local Unix socket. The Go companion matches provider and native session, plus the native turn ID when available. T3 takes priority for overlapping activity. CLI completions wait an extra sample and recent matches expire after 15 seconds. Missing or incompatible IDs can result in duplicate chimes. Rapid turns sharing a session without a turn ID can be ambiguous. An orphaned CLI start expires after one hour.
 
-Only counts and completion signals return to the Mac app. Activity stays off the LAN usage API and ESP32. No prompt or response text is sent to the companion.
+Only counts and completion signals return to the Mac app. When ESP32 sound is selected, the Mac sends an empty POST to the private `~/.config/emerald/chime.sock` socket. A connected board waiting on `GET /v1/chime` receives only `done`. Thread titles, providers, session IDs, prompts and responses stay off the LAN. The usage API is unchanged.
 
 ## Standalone CLI research
 

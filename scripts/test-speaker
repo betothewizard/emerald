@@ -1,0 +1,70 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# dependencies = ["esptool==5.7.0"]
+# ///
+"""Run the ES3C28P speaker check in RAM and return to the installed app."""
+
+import argparse
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import esptool
+import serial
+from esptool.targets.esp32s3 import ESP32S3ROM
+
+root = Path(__file__).resolve().parents[1]
+
+
+def build():
+    project = root / "firmware/speaker_test"
+    if shutil.which("idf.py"):
+        command = ["idf.py"]
+    elif shutil.which("docker"):
+        command = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            f"{root}:/project",
+            "-w",
+            "/project/firmware/speaker_test",
+            "espressif/idf:v5.4",
+            "idf.py",
+        ]
+    else:
+        sys.exit("Install ESP-IDF 5.4 or Docker to build the speaker test.")
+    subprocess.run(
+        [*command, "-B", "../../build/speaker", "build"], cwd=project, check=True
+    )
+    return root / "build/speaker/speaker_test.bin"
+
+
+def play(port, image):
+    with serial.Serial(port, baudrate=115200, exclusive=True) as usb:
+        board = ESP32S3ROM(usb)
+        board.connect()
+        try:
+            esptool.load_ram(board, str(image))
+            usb.timeout = 0.2
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                line = usb.readline()
+                if b"speaker:" in line:
+                    print(line.decode(errors="replace").strip())
+                    if b"Chime sent" in line:
+                        return
+            sys.exit("Speaker test did not finish. Check the board and USB connection.")
+        finally:
+            board.hard_reset()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", help="ESP32-S3 USB serial port")
+    args = parser.parse_args()
+    play(args.port, build())

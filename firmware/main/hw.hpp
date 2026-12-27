@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <driver/i2c_master.h>
 
 namespace emerald::fw {
 
 // Initializes the ES3C28P ILI9341V SPI display, PWM backlight, and FT6336G
 // capacitive touch controller.
 bool hw_init();
+i2c_master_bus_handle_t hw_i2c_bus();
 
 // Sends an RGB565 pixel rectangle [x1..x2] x [y1..y2] (inclusive) to the panel.
 // Performs in-place byte-swapping for SPI ILI9341 transmission.

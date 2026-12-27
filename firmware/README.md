@@ -100,3 +100,25 @@ three years. Changing the Mac's IP requires no new pairing.
 Wi-Fi and pairing settings live in the board's NVS. They are absent from
 the firmware image. Treat full flash backups as private and erase the board's
 settings before giving it to someone else.
+
+## Speaker
+
+Connect the supplied two-pin speaker to **SPEAKER** with USB power disconnected.
+Run the LAN companion on the paired Mac. Right-click emerald and choose
+**Sound Effects → ESP32**, then **Test Sound**. Choose **Mac** for local
+playback or **Off** to silence both. New installs default to Mac.
+
+The board waits for a completion signal independently of usage refreshes.
+Offline events are dropped. During playback, a burst can leave one pending
+chime. The board plays its own copy of `menubar/done.wav`.
+
+To check just the speaker over USB, install uv and ESP-IDF 5.4 or Docker.
+Close serial monitors and pass the board's port from the repo root.
+
+```sh
+./scripts/test-speaker /dev/cu.usbmodem...
+```
+
+This runs a RAM test and restarts the installed firmware. It sets the ES8311
+mute bits first, then verifies that the normal playback path clears them.
+`Chime sent` confirms transfer to I2S. Listen for the sound to check the speaker.

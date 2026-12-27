@@ -650,9 +650,7 @@ void saveDisplayPreference(const emerald::DisplayPreference &pref) {
   for (int i = 0; i < done; i++) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)i * NSEC_PER_SEC),
                    dispatch_get_main_queue(), ^{
-                     if (![NSUserDefaults.standardUserDefaults
-                             boolForKey:@"muteDoneSound"])
-                       [self playDoneSound];
+                     [self playDoneSound:NO];
                    });
   }
 }
@@ -686,30 +684,103 @@ void saveDisplayPreference(const emerald::DisplayPreference &pref) {
   }
   [menu addItemWithTitle:@"Integrations" action:nil keyEquivalent:@""].submenu =
       submenu;
-  NSMenuItem *sound = [menu addItemWithTitle:@"Sound Effects"
-                                      action:@selector(toggleSound:)
-                               keyEquivalent:@""];
-  sound.target = self;
-  sound.state =
-      [NSUserDefaults.standardUserDefaults boolForKey:@"muteDoneSound"]
-          ? NSControlStateValueOff
-          : NSControlStateValueOn;
+  NSString *selected = [self soundOutput];
+  NSMenu *sounds = [[NSMenu alloc] initWithTitle:@"Sound Effects"];
+  for (NSString *choice in @[ @"Mac", @"ESP32", @"Off" ]) {
+    NSMenuItem *item = [sounds addItemWithTitle:choice
+                                         action:@selector(setSoundOutput:)
+                                  keyEquivalent:@""];
+    item.target = self;
+    item.state = [choice isEqual:selected] ? NSControlStateValueOn
+                                           : NSControlStateValueOff;
+  }
+  [sounds addItem:NSMenuItem.separatorItem];
+  NSMenuItem *test = [sounds addItemWithTitle:@"Test Sound"
+                                       action:@selector(testSound:)
+                                keyEquivalent:@""];
+  test.target = self;
+  sounds.autoenablesItems = NO;
+  test.enabled = ![selected isEqual:@"Off"];
+  [menu addItemWithTitle:@"Sound Effects" action:nil keyEquivalent:@""]
+      .submenu = sounds;
 }
 
-- (void)playDoneSound {
-  if (!_doneSound)
-    _doneSound = [NSSound soundNamed:@"done"];
-  [_doneSound play];
-}
-- (void)toggleSound:(id)sender {
+- (NSString *)soundOutput {
   NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-  BOOL muted = ![prefs boolForKey:@"muteDoneSound"];
-  [prefs setBool:muted forKey:@"muteDoneSound"];
-  if (muted)
-    [_doneSound stop];
-  else
-    [self playDoneSound];
+  if ([prefs boolForKey:@"esp32DoneSound"])
+    return @"ESP32";
+  return [prefs boolForKey:@"muteDoneSound"] ? @"Off" : @"Mac";
 }
+
+- (void)setSoundOutput:(NSMenuItem *)item {
+  NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+  [_doneSound stop];
+  // Older helpers only understand mute. Keep them quiet on the ESP32 route.
+  [prefs setBool:![item.title isEqual:@"Mac"] forKey:@"muteDoneSound"];
+  [prefs setBool:[item.title isEqual:@"ESP32"] forKey:@"esp32DoneSound"];
+  if ([item.title isEqual:@"ESP32"])
+    [self updateSoundHelper];
+}
+
+- (void)updateSoundHelper {
+  for (CLIIntegration *item in self.integrations) {
+    if (item.installed) {
+      NSString *problem =
+          [item installSoundHelper:NSBundle.mainBundle.resourcePath];
+      if (problem)
+        NSLog(@"%@", problem);
+      break; // All integrations share one helper.
+    }
+  }
+}
+
+- (void)testSound:(id)sender {
+  [self playDoneSound:YES];
+}
+
+- (void)playDoneSound:(BOOL)preview {
+  NSString *output = [self soundOutput];
+  if ([output isEqual:@"Off"])
+    return;
+  if ([output isEqual:@"Mac"]) {
+    if (!_doneSound)
+      _doneSound = [NSSound soundNamed:@"done"];
+    [_doneSound play];
+    return;
+  }
+  // Send a payload-free local signal. The LAN companion owns the board
+  // connection.
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+    task.arguments = @[
+      [NSBundle.mainBundle.resourcePath
+          stringByAppendingPathComponent:@"chime"],
+      @"--esp32"
+    ];
+    task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    BOOL sent = [task launchAndReturnError:nil];
+    if (sent) {
+      [task waitUntilExit];
+      sent = task.terminationStatus == 0;
+    }
+    if (!sent && preview) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [NSAlert new];
+        alert.icon = make_rename_icon();
+        alert.messageText = @"ESP32 unavailable";
+        alert.informativeText =
+            @"Check that the board is online and the LAN companion is running. "
+            @"Both need speaker support.";
+        [NSApp activateIgnoringOtherApps:YES];
+        [alert runModal];
+      });
+    }
+  });
+}
+
 - (void)startCompanionIfNeeded {
   if (self.demoMode)
     return;
@@ -911,6 +982,8 @@ void saveDisplayPreference(const emerald::DisplayPreference &pref) {
     for (CLIIntegration *item in self.integrations)
       if (item.installed && !item.tracksActivity)
         [legacy addObject:item];
+    if ([[self soundOutput] isEqual:@"ESP32"])
+      [self updateSoundHelper];
     _monitor = [AgentMonitor new];
     [_monitor start:^(NSDictionary *summary) {
       [weakSelf receiveActivity:summary];

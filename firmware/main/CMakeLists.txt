@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.cpp"
         "hw.cpp"
+        "../audio/speaker.cpp"
         "storage.cpp"
         "net.cpp"
         "setup.cpp"
@@ -10,11 +11,13 @@ idf_component_register(
     INCLUDE_DIRS
         "."
         "../../display"
+        "../audio"
     REQUIRES
         bootloader_support
         driver
         esp_driver_gpio
         esp_driver_i2c
+        esp_driver_i2s
         esp_driver_ledc
         esp_driver_spi
         esp_event
@@ -30,6 +33,8 @@ idf_component_register(
         espressif__esp_lcd_ili9341
         lvgl__lvgl
 )
+
+include("../audio/chime.cmake")
 
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)
 

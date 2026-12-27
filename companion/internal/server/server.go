@@ -57,6 +57,8 @@ type Service struct {
 	mu     sync.RWMutex
 	states map[string]*providerState
 
+	chimes chan struct{}
+
 	refreshMu   sync.Mutex
 	refreshDone chan struct{}
 }
@@ -94,6 +96,7 @@ func New(cfg Config) *Service {
 		deviceToken:           cfg.DeviceToken,
 		requireAuthOnLoopback: cfg.RequireAuthOnLoopback,
 		states:                states,
+		chimes:                make(chan struct{}),
 	}
 }
 
@@ -229,7 +232,7 @@ func (s *Service) StartBackgroundRefresh(ctx context.Context) {
 	}()
 }
 
-// Handler returns the HTTP handler for `/v1/health`, `/v1/usage`, and `/v1/refresh`.
+// Handler serves usage and the read-only device chime stream.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -243,6 +246,9 @@ func (s *Service) Handler() http.Handler {
 		bundle := s.RefreshAll(r.Context(), true)
 		writeBundle(w, bundle)
 	}))
+	if s.deviceToken != "" {
+		mux.HandleFunc("GET /v1/chime", s.withAuth(s.waitForChime))
+	}
 	return mux
 }
 
@@ -304,6 +310,7 @@ func (s *Service) ListenAndServeWithOptions(ctx context.Context, opts ListenOpti
 
 	httpServer := &http.Server{
 		Handler:           s.Handler(),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,

@@ -4,7 +4,7 @@ Launch `./scripts/menubar` on macOS. Select the CLIs you want and choose **Enabl
 
 emerald copies the helper and sound to `~/Library/Application Support/emerald/hooks/`. It adds start and stop hooks to selected user configs. Codex and Claude use `UserPromptSubmit` and `Interrupt`, Claude also uses `StopFailure`, and Antigravity uses `PreInvocation`. The first upgrade adds these events to previously enabled emerald integrations. A checkmark means the entry is present. Other apps sharing that config may also trigger the chime. Disable integrations before deleting emerald. The JSON below illustrates only the Stop entries. No manual edits are needed.
 
-The helper uses macOS `/usr/bin/jq` to parse hook JSON in memory. Payloads can contain private messages. The filter forwards only provider, session ID, turn ID when present and state to the [local activity monitor](agent-signals.md). If emerald is closed, the helper plays the chime through `afplay`. **Sound Effects** in the notch menu controls mute. Missing dependencies skip playback. Remove the hook entry to uninstall.
+The helper uses macOS `/usr/bin/jq` to parse hook JSON in memory. Payloads can contain private messages. The filter forwards only provider, session ID, turn ID when present and state to the [local activity monitor](agent-signals.md). Choose **Sound Effects → Mac**, **ESP32**, or **Off**. With the app closed, the CLI helper uses `afplay` for Mac or sends an empty request to the local [board companion](../firmware/README.md#speaker) for ESP32. Missing dependencies skip playback. Remove the hook entry to uninstall.
 
 ## Codex CLI 0.178.0
 

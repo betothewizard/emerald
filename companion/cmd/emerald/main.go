@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -304,6 +306,15 @@ func runServe(args []string, deps cliDeps) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *lan && runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			go func() {
+				if err := svc.ListenForChimes(ctx, filepath.Join(home, ".config", "emerald", "chime.sock")); err != nil {
+					fmt.Fprintf(deps.stderr, "ESP32 sound unavailable: %v\n", err)
+				}
+			}()
+		}
+	}
 	scheme := "http"
 	if *tlsCert != "" {
 		scheme = "https"

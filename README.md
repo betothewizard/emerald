@@ -63,7 +63,7 @@ Build and launch `build/Emerald.app` with the bundled companion. By default, eme
 - **Move away** — The garden closes after 100 ms. Press Esc or click outside to close it immediately.
 - **Right-click → Display** — Choose Auto, a specific built-in or external display, or Menu Bar Only.
 - **Right-click → Integrations** — Toggle [T3 Code activity](docs/agent-signals.md) or add [CLI hooks](docs/cli-chime.md). In Codex, trust the emerald hooks in `/hooks`.
-- **Sound Effects** — Mute all chimes without removing hooks.
+- **Sound Effects** — Choose Mac, [ESP32](firmware/README.md#speaker), or Off. Use Test Sound to try the selected speaker.
 - **Right-click → Preview Coding** — Try the headphones and activity bars.
 
 Use `./scripts/menubar --menu-bar` for the original 320×240 popover.

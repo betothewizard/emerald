@@ -133,6 +133,20 @@ static BOOL replaceFile(NSString *path, NSData *bytes, mode_t mode,
   return ok;
 }
 
+- (NSString *)installSoundHelper:(NSString *)resources {
+  for (NSString *file in @[ @"done.wav", @"chime" ]) {
+    NSString *dest = [_folder stringByAppendingPathComponent:file];
+    NSData *old = [NSData dataWithContentsOfFile:dest];
+    NSData *data = [NSData
+        dataWithContentsOfFile:[resources stringByAppendingPathComponent:file]];
+    if (![data isEqual:old] &&
+        !replaceFile(dest, data, [file isEqual:@"chime"] ? 0700 : 0600, old))
+      return @"Could not install the sound helper. Rebuild the app and try "
+             @"again.";
+  }
+  return nil;
+}
+
 - (NSString *)setEnabled:(BOOL)enabled resources:(NSString *)resources {
   struct stat st;
   BOOL exists = lstat(_config.fileSystemRepresentation, &st) == 0;
@@ -152,17 +166,8 @@ static BOOL replaceFile(NSString *path, NSData *bytes, mode_t mode,
     if ([_tool isEqual:@"agy"] && root[self.key] &&
         ![stops containsObject:entry])
       return @"A different hook already uses the name emerald-chime.";
-    for (NSString *file in @[ @"done.wav", @"chime" ]) {
-      NSString *dest = [_folder stringByAppendingPathComponent:file];
-      NSData *old = [NSData dataWithContentsOfFile:dest];
-      NSData *data = [NSData
-          dataWithContentsOfFile:[resources
-                                     stringByAppendingPathComponent:file]];
-      if (![data isEqual:old] &&
-          !replaceFile(dest, data, [file isEqual:@"chime"] ? 0700 : 0600, old))
-        return @"Could not install the sound helper. Rebuild the app and try "
-               @"again.";
-    }
+    if (NSString *error = [self installSoundHelper:resources])
+      return error;
   }
   BOOL changed = NO;
   for (NSString *event in self.events) {

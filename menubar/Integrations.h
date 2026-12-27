@@ -9,5 +9,6 @@
 @property(nonatomic, readonly) BOOL tracksActivity;
 + (NSArray<CLIIntegration *> *)providersAtHome:(NSString *)home
                                    environment:(NSDictionary *)env;
+- (NSString *)installSoundHelper:(NSString *)resources;
 - (NSString *)setEnabled:(BOOL)enabled resources:(NSString *)resources;
 @end

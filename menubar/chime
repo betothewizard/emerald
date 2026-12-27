@@ -1,6 +1,14 @@
 #!/bin/sh
 # Keep message text and tool arguments out of argv, files and the companion.
 exec 2>/dev/null
+notify_board() {
+  /usr/bin/curl -q --silent --fail --max-time 1 --noproxy '*' \
+    --unix-socket "$HOME/.config/emerald/chime.sock" -X POST http://localhost/chime >/dev/null
+}
+if [ "$1" = --esp32 ]; then
+  notify_board
+  exit $?
+fi
 case "$1" in
   codex|claude)
     filter='select(.agent_id == null) |
@@ -36,6 +44,10 @@ case "$event" in
   *'"state":"done"'*) ;;
   *) exit 0 ;;
 esac
+if [ "$(/usr/bin/defaults read foundation.wizards.emerald.menubar esp32DoneSound)" = 1 ]; then
+  notify_board
+  exit 0
+fi
 [ "$(/usr/bin/defaults read foundation.wizards.emerald.menubar muteDoneSound)" = 1 ] && exit 0
 /usr/bin/afplay "$dir/done.wav" </dev/null >/dev/null 2>&1 &
 exit 0

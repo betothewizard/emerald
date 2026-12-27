@@ -132,6 +132,8 @@ bool init_touch() {
 }
 } // namespace
 
+i2c_master_bus_handle_t hw_i2c_bus() { return i2c_bus; }
+
 bool hw_init() {
   gpio_config_t boot_cfg = {};
   boot_cfg.pin_bit_mask = 1ULL << pins::kBootButton;
