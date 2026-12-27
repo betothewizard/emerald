@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -9,6 +10,10 @@ enum class Action { None, Pet, Reload, Rename };
 struct WindowView {
   // 0..100 = percentage used, -1 = missing ("-"), -2 = awaiting data ("...")
   int used_percent = -1;
+
+  constexpr int remaining_percent() const {
+    return used_percent < 0 ? used_percent : 100 - std::min(used_percent, 100);
+  }
 #ifdef EMERALD_DESKTOP
   int64_t resets_at = 0;
 #endif

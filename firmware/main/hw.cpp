@@ -24,6 +24,7 @@ constexpr int kLcdClockHz = 40 * 1000 * 1000;
 constexpr int kDrawBufferLines = 40;
 
 esp_lcd_panel_handle_t panel_handle = nullptr;
+esp_lcd_panel_io_handle_t io_handle = nullptr;
 i2c_master_bus_handle_t i2c_bus = nullptr;
 i2c_master_dev_handle_t touch_dev = nullptr;
 
@@ -62,7 +63,6 @@ bool init_display() {
     return false;
   }
 
-  esp_lcd_panel_io_handle_t io_handle = nullptr;
   esp_lcd_panel_io_spi_config_t io_cfg = {};
   io_cfg.cs_gpio_num = pins::kLcdCs;
   io_cfg.dc_gpio_num = pins::kLcdDc;
@@ -89,11 +89,11 @@ bool init_display() {
 
   ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));
   ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
-  // ES3C28P uses an IPS ILI9341V panel that requires inversion on and
-  // landscape rotation 3 (USB ports on the right).
   ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_handle, true));
+  // After swapping axes, the ILI9341 MY bit would mirror landscape text
+  // horizontally.
   ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_handle, true));
-  ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_handle, false, true));
+  ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_handle, false, false));
   ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_handle, true));
   return true;
 }
@@ -152,7 +152,10 @@ void hw_flush_rgb565(int x1, int y1, int x2, int y2, uint16_t *pixels) {
     return;
   const uint32_t count = static_cast<uint32_t>((x2 - x1 + 1) * (y2 - y1 + 1));
   lv_draw_sw_rgb565_swap(pixels, count);
-  esp_lcd_panel_draw_bitmap(panel_handle, x1, y1, x2 + 1, y2 + 1, pixels);
+  ESP_ERROR_CHECK(
+      esp_lcd_panel_draw_bitmap(panel_handle, x1, y1, x2 + 1, y2 + 1, pixels));
+  // Drain SPI DMA without sending a command before LVGL reuses its only buffer.
+  ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, -1, nullptr, 0));
 }
 
 void hw_set_brightness(uint8_t level) {
@@ -176,8 +179,9 @@ bool hw_read_touch(int &x, int &y) {
 
   const int rx = ((buf[1] & 0x0F) << 8) | buf[2];
   const int ry = ((buf[3] & 0x0F) << 8) | buf[4];
-  x = std::clamp(emerald::width - 1 - ry, 0, emerald::width - 1);
-  y = std::clamp(rx, 0, emerald::height - 1);
+  // The FT6336G reports portrait coordinates independently of LCD scan order.
+  x = std::clamp(ry, 0, emerald::width - 1);
+  y = std::clamp(emerald::height - 1 - rx, 0, emerald::height - 1);
   return true;
 }
 

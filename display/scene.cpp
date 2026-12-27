@@ -6,9 +6,16 @@
 #include <ctime>
 #include <lvgl.h>
 
+#ifdef ESP_PLATFORM
+#include <esp_attr.h>
+#define EMERALD_CANVAS_RAM EXT_RAM_BSS_ATTR
+#else
+#define EMERALD_CANVAS_RAM
+#endif
+
 namespace emerald {
 namespace {
-alignas(4) uint16_t pixels[height][width];
+alignas(4) EMERALD_CANVAS_RAM uint16_t pixels[height][width];
 lv_obj_t *canvas, *title, *badge;
 uint32_t tapped = 0;
 uint32_t reload_pressed_at = 0;
@@ -51,7 +58,7 @@ constexpr int dashboard_y = 174;
 
 // Render the soft sunset once, then restore just the animated areas.
 constexpr int left = 92, top = 36, patch_width = 152, patch_height = 134;
-uint16_t backdrop[patch_height][patch_width];
+EMERALD_CANVAS_RAM uint16_t backdrop[patch_height][patch_width];
 
 constexpr int btn_x = 288, btn_y = 6, btn_w = 24, btn_h = 20;
 uint16_t btn_backdrop[btn_h][btn_w];
@@ -342,12 +349,12 @@ void draw_meter_value(const MeterSlot &slot, WindowView view, bool available) {
   const unsigned active_color =
       available ? slot.color : mix(slot.color, 0x403953, 0.55f);
   box(slot.bar_x, slot.bar_y, 32, 7, 0x403953);
-  if (view.used_percent >= 0) {
-    int clamped = std::clamp(view.used_percent, 0, 100);
-    box(slot.bar_x, slot.bar_y, (32 * clamped + 50) / 100, 7, active_color);
-    lv_label_set_text(slot.value, (std::to_string(clamped) + "%").c_str());
+  const int remaining = view.remaining_percent();
+  if (remaining >= 0) {
+    box(slot.bar_x, slot.bar_y, (32 * remaining + 50) / 100, 7, active_color);
+    lv_label_set_text(slot.value, (std::to_string(remaining) + "%").c_str());
     lv_obj_set_style_text_color(slot.value, lv_color_hex(active_color), 0);
-  } else if (view.used_percent == -2) {
+  } else if (remaining == -2) {
     lv_label_set_text(slot.value, "...");
     lv_obj_set_style_text_color(slot.value, lv_color_hex(0x9b95b3), 0);
   } else {
