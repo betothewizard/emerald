@@ -224,6 +224,7 @@ func runServe(args []string, deps cliDeps) int {
 	fs := flag.NewFlagSet("emerald serve", flag.ContinueOnError)
 	fs.SetOutput(deps.stderr)
 	addr := fs.String("addr", "", "address to listen on (default 127.0.0.1:8787, or :8787 with --lan)")
+	iface := fs.String("lan-interface", "", "follow the private IPv4 address of a network interface (requires --lan)")
 	lan := fs.Bool("lan", false, "allow LAN connections (requires a device token via --token-file or EMERALD_DEVICE_TOKEN)")
 	tokenFile := fs.String("token-file", "", "path to device token file (default ~/.config/emerald/device.token in --lan mode)")
 	requireAuthLoopback := fs.Bool("require-auth-loopback", false, "also require Bearer token for loopback requests")
@@ -252,6 +253,17 @@ func runServe(args []string, deps cliDeps) int {
 			listenAddr = ":8787"
 		} else {
 			listenAddr = "127.0.0.1:8787"
+		}
+	}
+	if *iface != "" {
+		host, port, err := net.SplitHostPort(listenAddr)
+		if !*lan || err != nil || host != "" || port == "" {
+			fmt.Fprintln(deps.stderr, "--lan-interface requires --lan and a port-only address such as :8787")
+			return 2
+		}
+		if _, err := net.InterfaceByName(*iface); err != nil {
+			fmt.Fprintln(deps.stderr, err)
+			return 2
 		}
 	}
 	if !*lan {
@@ -296,6 +308,18 @@ func runServe(args []string, deps cliDeps) int {
 	if *tlsCert != "" {
 		scheme = "https"
 	}
+	opts := server.ListenOptions{Addr: listenAddr, AllowLAN: *lan, TLSCertFile: *tlsCert, TLSKeyFile: *tlsKey}
+	if *iface != "" {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		followInterface(ctx, ticker.C, func() string { return interfaceIPv4(*iface) }, func(child context.Context, ip string) error {
+			options := opts
+			options.Addr = ip + listenAddr
+			fmt.Fprintf(deps.stderr, "emerald companion on %s at %s://%s (LAN Bearer auth enabled)\n", *iface, scheme, options.Addr)
+			return svc.ListenAndServeWithOptions(child, options)
+		}, deps.stderr)
+		return 0
+	}
 	if *lan {
 		_, port, _ := net.SplitHostPort(listenAddr)
 		if lanIP := server.FirstLANIPv4(); lanIP != "" && port != "" {
@@ -307,12 +331,7 @@ func runServe(args []string, deps cliDeps) int {
 		fmt.Fprintf(deps.stderr, "emerald companion listening on %s://%s\n", scheme, listenAddr)
 	}
 
-	if err := svc.ListenAndServeWithOptions(ctx, server.ListenOptions{
-		Addr:        listenAddr,
-		AllowLAN:    *lan,
-		TLSCertFile: *tlsCert,
-		TLSKeyFile:  *tlsKey,
-	}); err != nil {
+	if err := svc.ListenAndServeWithOptions(ctx, opts); err != nil {
 		fmt.Fprintf(deps.stderr, "emerald serve: %v\n", err)
 		return 1
 	}
@@ -401,7 +420,7 @@ func printRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  emerald --version")
 	fmt.Fprintln(w, "  emerald usage <codex|claude|antigravity> [--json] [--timeout 15s]")
-	fmt.Fprintln(w, "  emerald serve [--addr 127.0.0.1:8787] [--lan] [--token-file <path>] [--refresh 60s]")
+	fmt.Fprintln(w, "  emerald serve [--addr 127.0.0.1:8787] [--lan] [--lan-interface en0] [--token-file <path>] [--refresh 60s]")
 	fmt.Fprintln(w, "  emerald token <init|rotate|path> [--file <path>]")
 }
 

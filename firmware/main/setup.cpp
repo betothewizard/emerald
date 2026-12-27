@@ -19,6 +19,9 @@
 
 namespace emerald::fw {
 namespace {
+#ifdef EMERALD_PAIR_MAC
+#include "../build/pair_mac.hpp"
+#endif
 
 constexpr char tag[] = "emerald_setup";
 constexpr char key[] = "network_v1";
@@ -145,10 +148,44 @@ void message(const char *title, const char *detail) {
 }
 } // namespace
 
+bool load_mac_certificate(const NetworkSettings &settings, char *pem,
+                          size_t capacity) {
+  nvs_handle_t handle;
+  if (nvs_open("emerald", NVS_READONLY, &handle) != ESP_OK)
+    return false;
+  char origin[sizeof(settings.url)]{};
+  size_t len = sizeof(origin);
+  const bool matched =
+      nvs_get_str(handle, "mac_url", origin, &len) == ESP_OK &&
+      !strcmp(origin, settings.url) &&
+      nvs_get_str(handle, "mac_cert", pem, &capacity) == ESP_OK;
+  nvs_close(handle);
+  return matched;
+}
+
 bool setup_network(NetworkSettings &settings) {
   bool saved = load(settings);
   if (!saved)
     settings = {};
+#ifdef EMERALD_PAIR_MAC
+  // Only migrate a pre-existing pairing when its origin matches exactly.
+  if (saved && settings.token[0] && !strcmp(settings.url, previous_origin)) {
+    static_assert(sizeof(mac_origin) <= sizeof(settings.url));
+    static_assert(sizeof(public_certificate) <= 1024);
+    nvs_handle_t handle;
+    ESP_ERROR_CHECK(nvs_open("emerald", NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_set_str(handle, "mac_cert", public_certificate));
+    ESP_ERROR_CHECK(nvs_set_str(handle, "mac_url", mac_origin));
+    ESP_ERROR_CHECK(nvs_commit(handle));
+    nvs_close(handle);
+    strcpy(settings.url, mac_origin);
+    if (!save(settings)) {
+      ESP_LOGE(tag, "Could not save the new companion URL");
+    } else {
+      ESP_LOGI(tag, "Saved mDNS companion URL");
+    }
+  }
+#endif
   const uint32_t reason = esp_reset_reason() == ESP_RST_SW ? next_boot : 0;
   next_boot = 0;
   if (saved && reason != enter_setup && reason != retry_setup)

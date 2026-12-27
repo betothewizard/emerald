@@ -32,3 +32,11 @@ idf_component_register(
 )
 
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)
+
+# Track both creation and removal of the one-time provisioning header.
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+    file(GLOB pairing_header CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../build/pair_mac.hpp")
+    if(pairing_header)
+        set_source_files_properties(setup.cpp PROPERTIES COMPILE_DEFINITIONS EMERALD_PAIR_MAC)
+    endif()
+endif()

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Create a one-time, USB-flashable migration for a board already paired with this Mac.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 1 || ! "$1" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]+$ ]]; then
+  echo "Usage: ./scripts/pair-mac <previous-companion-origin>" >&2
+  exit 2
+fi
+origin="$1"
+name="$(scutil --get LocalHostName).local"
+[[ "$name" =~ ^[a-zA-Z0-9-]+\.local$ ]] || exit 1
+dir="$HOME/.config/emerald"
+umask 077
+mkdir -p "$dir" firmware/build
+if [[ ! -e "$dir/board.key" && ! -e "$dir/board.crt" ]]; then
+  openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -sha256 -days 1095 -keyout "$dir/board.key" -out "$dir/board.crt" \
+    -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,digitalSignature,keyCertSign" -addext "extendedKeyUsage=serverAuth"
+fi
+test -s "$dir/board.key"
+openssl verify -CAfile "$dir/board.crt" -verify_hostname "$name" "$dir/board.crt"
+# Only public material goes into the temporary build. The private key stays on macOS.
+header=firmware/build/pair_mac.hpp
+trap 'rm -f "$header"' EXIT
+{
+  printf 'constexpr char previous_origin[] = "%s";\n' "$origin"
+  printf 'constexpr char mac_origin[] = "https://%s:8787";\n' "$name"
+  printf 'constexpr char public_certificate[] = R"PEM('
+  openssl x509 -in "$dir/board.crt" -outform PEM
+  printf ')PEM";\n'
+} > "$header"
+./scripts/firmware build
+cp firmware/build/emerald.bin firmware/build/pair-mac.bin
+echo "Flash firmware/build/pair-mac.bin to the paired board's active app slot."

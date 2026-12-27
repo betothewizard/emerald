@@ -25,6 +25,7 @@ constexpr size_t kMaxResponseBytes = 32 * 1024;
 constexpr time_t kMinValidUnixTime = 1700000000;
 
 NetworkSettings settings;
+char mac_certificate[1024]{};
 SemaphoreHandle_t state_mutex = nullptr;
 TaskHandle_t poller_task = nullptr;
 std::atomic<bool> wifi_connected{false};
@@ -91,7 +92,10 @@ bool fetch_companion(bool post_refresh, std::string &body_out) {
   cfg.disable_auto_redirect = true;
   cfg.event_handler = http_event_handler;
   cfg.user_data = &sink;
-  cfg.crt_bundle_attach = esp_crt_bundle_attach;
+  if (mac_certificate[0])
+    cfg.cert_pem = mac_certificate;
+  else
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
 
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (!client)
@@ -194,6 +198,9 @@ bool net_start() {
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
   if (settings.url[0]) {
+    if (load_mac_certificate(settings, mac_certificate,
+                             sizeof(mac_certificate)))
+      ESP_LOGI(kTag, "Using paired Mac over HTTPS and mDNS");
     ESP_ERROR_CHECK(xTaskCreate(poller_loop, "emerald_net", 12288, nullptr, 4,
                                 &poller_task) == pdPASS
                         ? ESP_OK

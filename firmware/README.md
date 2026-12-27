@@ -51,6 +51,52 @@ then release. Leave both fields in a section blank to keep its saved values.
 Tap **Skip** or **Cancel** on the board to exit. Setup expires after 10 minutes.
 Without a companion the pet still works and the dashboard reads `DEMO`.
 
+### Live usage
+
+The Mac advertises its local hostname through Bonjour. On a trusted LAN
+that allows multicast, use the name printed below instead of a DHCP address.
+Keep the Mac on its normal Wi-Fi throughout setup.
+
+```sh
+(cd companion && go build -o ../build/emerald ./cmd/emerald)
+./build/emerald token init  # once per Mac
+echo "http://$(scutil --get LocalHostName).local:8787"
+./build/emerald serve --lan --lan-interface en0
+```
+
+Enter the URL and the contents of `~/.config/emerald/device.token` in the
+phone setup form. Replace `en0` if your Wi-Fi uses another interface.
+The listener follows private IPv4 changes on that interface every five
+seconds. The board uses lwIP mDNS and retries on its normal polling interval.
+HTTP sends the token and usage in clear text. Use HTTPS for a private pairing.
+
+### Upgrade an existing pairing over USB
+
+On the paired Mac, pass the **exact previous URL** to the command below.
+It requires OpenSSL 3 or later. No Wi-Fi switch or new password is needed.
+
+```sh
+./scripts/pair-mac http://192.168.1.10:8787
+```
+
+Stop any previous LAN listener. Run the companion with the generated
+certificate and key. Keep this process running while using the board.
+
+```sh
+./build/emerald serve --lan --lan-interface en0 --require-auth-loopback \
+  --token-file "$HOME/.config/emerald/device.token" \
+  --tls-cert "$HOME/.config/emerald/board.crt" \
+  --tls-key "$HOME/.config/emerald/board.key"
+```
+
+Flash only `firmware/build/pair-mac.bin` to the active app slot (default
+`ota_0` at `0x20000`). It saves the HTTPS origin and public certificate
+in NVS for an existing matching pairing. The token and Wi-Fi settings stay
+on the device. After confirming `Companion live`, rebuild and flash the
+regular app to the same slot. Keep the pairing build private. A Mac rename
+or certificate replacement requires pairing again. The certificate lasts
+three years. Changing the Mac's IP requires no new pairing.
+
 Wi-Fi and pairing settings live in the board's NVS. They are absent from
 the firmware image. Treat full flash backups as private and erase the board's
 settings before giving it to someone else.
