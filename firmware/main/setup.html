@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>emerald · Wi-Fi</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(24px,7vh,72px) 24px;max-width:440px;background:#111823;color:#f3f6fa;font:16px/1.45 system-ui,sans-serif}
+header{color:#86efc1;font-weight:700;display:flex;align-items:center;gap:9px}
+h1{font-size:28px;letter-spacing:-.8px;margin:24px 0 6px}
+p{color:#b3bfcc;margin:0 0 18px;font-size:14px}
+label,summary{display:block;font-weight:600;font-size:14px;margin:18px 0 7px}
+input,button{font:inherit;border-radius:12px;padding:13px 14px;width:100%;color:inherit}
+input{background:#1d2736;border:1px solid #405063}
+input:focus{outline:2px solid #86efc1}
+details{margin:24px 0;border-block:1px solid #344152}
+summary{display:list-item;cursor:pointer;margin:16px 0}
+button{background:#86efc1;color:#082d24;font-weight:700;border:none;cursor:pointer}
+button:disabled{opacity:.6}
+#msg{margin-top:16px;color:#ffd597}
+</style>
+<header><svg viewBox="0 0 22 20" width="26" height="24" fill="currentColor"><path d="M0 4h6v2h3v2h2v2H5V8H2V6H0zM12 8V4h3V2h6v4h-3v2h-4v4h-2v4h-2V9z"/></svg>emerald</header>
+<h1>Connect to Wi-Fi</h1>
+<p id="help">Enter the name and password of your 2.4 GHz home network.</p>
+<form id="setup" method="post" action="/save" autocomplete="off">
+<label for="ssid">Wi-Fi name</label>
+<input id="ssid" autocapitalize="none" spellcheck="false" maxlength="32" required>
+<label for="password">Wi-Fi password</label>
+<input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required>
+<details>
+<summary>Mac companion · Optional</summary>
+<p>For live usage, enter both values. Leave both blank to keep the current pairing.</p>
+<label for="url">Companion URL</label>
+<input id="url" type="url" placeholder="http://192.168.1.10:8787" maxlength="160" autocapitalize="none" spellcheck="false">
+<label for="token">Device token</label>
+<input id="token" type="password" autocomplete="off" minlength="16" maxlength="128">
+<p style="margin-top:12px">Use HTTP only on a trusted network. HTTPS requires a trusted certificate.</p>
+</details>
+<button id="submit" disabled>Connect</button>
+<p id="msg" role="status" aria-live="polite"></p>
+</form>
+<script>
+const el = id => document.getElementById(id);
+const submitButton = el('submit');
+const fields = ['ssid', 'password', 'url', 'token'].map(el);
+if (location.search === '?saved') {
+  el('help').textContent = 'Leave both Wi-Fi fields blank to keep your saved network. Enter both to change it.';
+  el('ssid').required = el('password').required = false;
+}
+el('setup').onsubmit = async e => {
+  e.preventDefault();
+  submitButton.disabled = true;
+  el('msg').textContent = 'Sending to emerald…';
+  try {
+    const response = await fetch('/save', {method:'POST', headers:{'X-Emerald-Setup':'1'},
+      body:fields.map(f => f.value).join('\n')});
+    el('msg').textContent = await response.text();
+    if (response.ok) {
+      el('setup').reset();
+      return;
+    }
+  } catch {
+    el('msg').textContent = 'Check the screen on emerald. If setup is still open, reconnect and try again.';
+  }
+  submitButton.disabled = false;
+};
+submitButton.disabled = false;
+</script>
+</html>

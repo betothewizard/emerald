@@ -5,9 +5,8 @@
 namespace emerald::fw {
 
 // Starts Wi-Fi STA (if configured), SNTP clock sync, and the background
-// companion polling FreeRTOS task. Safe to call with empty Wi-Fi/companion
-// settings (runs standalone offline).
-void net_start();
+// companion polling FreeRTOS task. Returns true when a companion is configured.
+bool net_start();
 
 // Requests an immediate POST /v1/refresh from the companion on the background
 // task (triggered when the user taps the Reload button).

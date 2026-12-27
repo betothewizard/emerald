@@ -28,18 +28,29 @@ With local ESP-IDF (`idf.py`) **or** Docker installed:
 
 This outputs `firmware/build/emerald.bin`.
 
-## configure & flash
+## Flash and connect
 
-Install ESP-IDF v5.4+ locally (or use `esptool.py` with the built artifacts),
-configure Wi-Fi, timezone (`ICT-7` default), and companion URL via menuconfig,
-then flash over USB-C:
+Flash over USB with ESP-IDF 5.4 after building.
 
 ```sh
 cd firmware
-idf.py set-target esp32s3
-idf.py menuconfig        # Emerald Configuration -> Wi-Fi / Companion URL / TZ
-idf.py -p /dev/cu.usbmodem* flash monitor
+idf.py -p /dev/cu.usbmodem* flash
 ```
 
-If Wi-Fi or Companion URL is left blank, emerald runs cleanly offline as a
-standalone desk pet with touch interaction and saved NVS pet name.
+1. Scan the first QR code to join the private `emerald-XXXX` Wi-Fi network.
+   Stay connected if your phone warns that it has no internet.
+2. Scan the next QR code or open `http://192.168.4.1` on that device.
+3. Enter a 2.4 GHz WPA2 home network and password. For live usage, expand
+   **Mac companion** and enter both the URL and the device token.
+4. Tap **Connect**. The setup network closes. Check the board for the result.
+   If Wi-Fi fails, scan the new code and try again. The previous settings
+   stay saved until the board gets an IP address on the new network.
+
+To change settings, hold **BOOT** for 3 seconds while the dashboard is running,
+then release. Leave both fields in a section blank to keep its saved values.
+Tap **Skip** or **Cancel** on the board to exit. Setup expires after 10 minutes.
+Without a companion the pet still works and the dashboard reads `DEMO`.
+
+Wi-Fi and pairing settings live in the board's NVS. They are absent from
+the firmware image. Treat full flash backups as private and erase the board's
+settings before giving it to someone else.

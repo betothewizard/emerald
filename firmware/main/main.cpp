@@ -2,8 +2,8 @@
 #include "hw.hpp"
 #include "net.hpp"
 #include "scene.hpp"
+#include "setup.hpp"
 #include "storage.hpp"
-#include <cstring>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -52,20 +52,18 @@ extern "C" void app_main(void) {
   lv_display_set_flush_cb(disp, lvgl_flush_cb);
 
   emerald::DashboardUsage initial;
-  const bool has_companion = std::strlen(CONFIG_EMERALD_WIFI_SSID) > 0 &&
-                             std::strlen(CONFIG_EMERALD_COMPANION_URL) > 0;
+  const bool has_companion = emerald::fw::net_start();
   initial.live = has_companion;
   initial.reloading = has_companion;
   emerald::mount(initial);
   emerald::show_name(emerald::fw::storage_load_pet_name());
-
-  emerald::fw::net_start();
 
   bool was_touching = false;
   uint32_t last_anim_ms = 0;
 
   for (;;) {
     const uint32_t now_ms = lvgl_tick_ms();
+    emerald::fw::setup_check_button(now_ms);
 
     int tx = 0, ty = 0;
     const bool touching = emerald::fw::hw_read_touch(tx, ty);

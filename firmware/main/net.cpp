@@ -1,4 +1,5 @@
 #include "net.hpp"
+#include "setup.hpp"
 #include "usage_json.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -23,6 +24,7 @@ constexpr const char *kTag = "emerald_net";
 constexpr size_t kMaxResponseBytes = 32 * 1024;
 constexpr time_t kMinValidUnixTime = 1700000000;
 
+NetworkSettings settings;
 SemaphoreHandle_t state_mutex = nullptr;
 TaskHandle_t poller_task = nullptr;
 std::atomic<bool> wifi_connected{false};
@@ -33,7 +35,7 @@ emerald::DashboardUsage latest_usage;
 bool has_update = false;
 
 std::string build_url(const char *path) {
-  std::string base(CONFIG_EMERALD_COMPANION_URL);
+  std::string base(settings.url);
   while (!base.empty() && base.back() == '/')
     base.pop_back();
   return base + path;
@@ -86,6 +88,7 @@ bool fetch_companion(bool post_refresh, std::string &body_out) {
   cfg.url = url.c_str();
   cfg.method = post_refresh ? HTTP_METHOD_POST : HTTP_METHOD_GET;
   cfg.timeout_ms = post_refresh ? 20000 : 5000;
+  cfg.disable_auto_redirect = true;
   cfg.event_handler = http_event_handler;
   cfg.user_data = &sink;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -94,8 +97,8 @@ bool fetch_companion(bool post_refresh, std::string &body_out) {
   if (!client)
     return false;
 
-  if (std::strlen(CONFIG_EMERALD_DEVICE_TOKEN) > 0) {
-    std::string auth = std::string("Bearer ") + CONFIG_EMERALD_DEVICE_TOKEN;
+  if (std::strlen(settings.token) > 0) {
+    std::string auth = std::string("Bearer ") + settings.token;
     esp_http_client_set_header(client, "Authorization", auth.c_str());
   }
 
@@ -116,10 +119,9 @@ void poller_loop(void *) {
     ulTaskNotifyTake(pdTRUE, poll_ticks);
     const bool do_refresh = force_refresh.exchange(false);
 
-    if (!wifi_connected.load() ||
-        std::strlen(CONFIG_EMERALD_COMPANION_URL) == 0) {
+    if (!wifi_connected.load() || std::strlen(settings.url) == 0) {
       if (xSemaphoreTake(state_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-        latest_usage.live = (std::strlen(CONFIG_EMERALD_COMPANION_URL) > 0);
+        latest_usage.live = (std::strlen(settings.url) > 0);
         latest_usage.offline = latest_usage.live;
         latest_usage.reloading = false;
         has_update = true;
@@ -136,6 +138,11 @@ void poller_loop(void *) {
 
     emerald::DashboardUsage parsed;
     bool parsed_ok = ok && emerald::parse_bundle_json(body, now_unix, parsed);
+    static bool live = false;
+    if (parsed_ok != live || do_refresh) {
+      ESP_LOGI(kTag, "Companion %s", parsed_ok ? "live" : "unavailable");
+      live = parsed_ok;
+    }
 
     if (xSemaphoreTake(state_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
       if (parsed_ok) {
@@ -155,44 +162,50 @@ void poller_loop(void *) {
 }
 } // namespace
 
-void net_start() {
+bool net_start() {
   setenv("TZ", CONFIG_EMERALD_TIMEZONE, 1);
   tzset();
 
   state_mutex = xSemaphoreCreateMutex();
 
-  if (std::strlen(CONFIG_EMERALD_WIFI_SSID) == 0) {
-    ESP_LOGI(kTag, "No Wi-Fi SSID configured; running standalone offline");
-    return;
-  }
-
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
-  esp_netif_create_default_wifi_sta();
 
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+  ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+  const bool trial = setup_network(settings);
+  if (!settings.ssid[0]) {
+    ESP_ERROR_CHECK(esp_wifi_deinit());
+    ESP_LOGI(kTag, "Using offline mode");
+    return false;
+  }
+  esp_netif_create_default_wifi_sta();
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
       WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, nullptr, nullptr));
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
       IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, nullptr, nullptr));
 
   wifi_config_t wifi_cfg = {};
-  std::strncpy(reinterpret_cast<char *>(wifi_cfg.sta.ssid),
-               CONFIG_EMERALD_WIFI_SSID, sizeof(wifi_cfg.sta.ssid) - 1);
-  std::strncpy(reinterpret_cast<char *>(wifi_cfg.sta.password),
-               CONFIG_EMERALD_WIFI_PASSWORD, sizeof(wifi_cfg.sta.password) - 1);
-  wifi_cfg.sta.threshold.authmode =
-      std::strlen(CONFIG_EMERALD_WIFI_PASSWORD) > 0 ? WIFI_AUTH_WPA2_PSK
-                                                    : WIFI_AUTH_OPEN;
-
+  std::memcpy(wifi_cfg.sta.ssid, settings.ssid, std::strlen(settings.ssid));
+  std::memcpy(wifi_cfg.sta.password, settings.password,
+              std::strlen(settings.password));
+  wifi_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
-  ESP_ERROR_CHECK(esp_wifi_start());
-
-  if (std::strlen(CONFIG_EMERALD_COMPANION_URL) > 0) {
-    xTaskCreate(poller_loop, "emerald_net", 6144, nullptr, 4, &poller_task);
+  if (settings.url[0]) {
+    ESP_ERROR_CHECK(xTaskCreate(poller_loop, "emerald_net", 12288, nullptr, 4,
+                                &poller_task) == pdPASS
+                        ? ESP_OK
+                        : ESP_ERR_NO_MEM);
   }
+  ESP_ERROR_CHECK(esp_wifi_start());
+  if (trial) {
+    for (int i = 0; i < 200 && !wifi_connected.load(); ++i)
+      vTaskDelay(pdMS_TO_TICKS(100));
+    setup_finish(settings, wifi_connected.load());
+  }
+  return settings.url[0] != 0;
 }
 
 void net_trigger_reload() {
