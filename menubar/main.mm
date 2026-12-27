@@ -6,6 +6,7 @@
 #import <Sparkle/Sparkle.h>
 #endif
 
+#include "DisplaySelection.hpp"
 #include "defaults.hpp"
 #include "pet_sprite.hpp"
 #include "scene.hpp"
@@ -23,6 +24,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <thread>
+#include <vector>
 
 namespace {
 using namespace emerald;
@@ -338,6 +340,69 @@ int run_headless_test() {
     return 1;
   lv_deinit();
   return 0;
+}
+
+emerald::DisplayInfo describeScreen(NSScreen *screen) {
+  emerald::DisplayInfo info;
+  NSNumber *num = screen.deviceDescription[@"NSScreenNumber"];
+  CGDirectDisplayID display_id =
+      num ? static_cast<CGDirectDisplayID>(num.unsignedIntValue) : 0;
+  if (display_id != 0 && CGDisplayIsBuiltin(display_id)) {
+    info.id = "builtin";
+  } else if (display_id != 0) {
+    uint32_t vendor = CGDisplayVendorNumber(display_id);
+    uint32_t model = CGDisplayModelNumber(display_id);
+    uint32_t serial = CGDisplaySerialNumber(display_id);
+    char buf[64];
+    if (serial != 0) {
+      std::snprintf(buf, sizeof(buf), "%x:%x:%x", vendor, model, serial);
+    } else {
+      std::snprintf(buf, sizeof(buf), "%x:%x:id-%u", vendor, model, display_id);
+    }
+    info.id = buf;
+  }
+  NSString *name = screen.localizedName ?: @"Display";
+  info.name = name.UTF8String;
+  info.frame = {screen.frame.origin.x, screen.frame.origin.y,
+                screen.frame.size.width, screen.frame.size.height};
+  info.visible_frame = {
+      screen.visibleFrame.origin.x, screen.visibleFrame.origin.y,
+      screen.visibleFrame.size.width, screen.visibleFrame.size.height};
+  info.aux_left = {screen.auxiliaryTopLeftArea.origin.x,
+                   screen.auxiliaryTopLeftArea.origin.y,
+                   screen.auxiliaryTopLeftArea.size.width,
+                   screen.auxiliaryTopLeftArea.size.height};
+  info.aux_right = {screen.auxiliaryTopRightArea.origin.x,
+                    screen.auxiliaryTopRightArea.origin.y,
+                    screen.auxiliaryTopRightArea.size.width,
+                    screen.auxiliaryTopRightArea.size.height};
+  info.safe_top = screen.safeAreaInsets.top;
+  return info;
+}
+
+emerald::DisplayPreference loadDisplayPreference() {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSString *mode = [defaults stringForKey:@"notchDisplayMode"] ?: @"auto";
+  NSString *target_id = [defaults stringForKey:@"notchDisplayId"] ?: @"";
+  NSString *target_name = [defaults stringForKey:@"notchDisplayName"] ?: @"";
+  return emerald::parse_display_preference(
+      mode.UTF8String, target_id.UTF8String, target_name.UTF8String);
+}
+
+void saveDisplayPreference(const emerald::DisplayPreference &pref) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  std::string mode = emerald::serialize_display_mode(pref.mode);
+  [defaults setObject:[NSString stringWithUTF8String:mode.c_str()]
+               forKey:@"notchDisplayMode"];
+  if (pref.mode == emerald::DisplayMode::Specific) {
+    [defaults setObject:[NSString stringWithUTF8String:pref.target_id.c_str()]
+                 forKey:@"notchDisplayId"];
+    [defaults setObject:[NSString stringWithUTF8String:pref.target_name.c_str()]
+                 forKey:@"notchDisplayName"];
+  } else {
+    [defaults removeObjectForKey:@"notchDisplayId"];
+    [defaults removeObjectForKey:@"notchDisplayName"];
+  }
 }
 
 } // namespace
@@ -867,21 +932,23 @@ int run_headless_test() {
 - (void)placeSurface:(NSNotification *)note {
   [self.popover close];
   [self.notch hide];
-  if (!self.forceMenu) {
-    for (NSScreen *screen in NSScreen.screens) {
-      if (screen.safeAreaInsets.top > 0 &&
-          !NSIsEmptyRect(screen.auxiliaryTopLeftArea) &&
-          !NSIsEmptyRect(screen.auxiliaryTopRightArea)) {
-        if (self.statusItem) {
-          [NSStatusBar.systemStatusBar removeStatusItem:self.statusItem];
-          self.statusItem = nil;
-        }
-        [self.notch showOnScreen:screen];
-        if (!self.demoMode)
-          [self.notch.player start];
-        return;
-      }
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  std::vector<emerald::DisplayInfo> infos;
+  infos.reserve(screens.count);
+  for (NSScreen *screen in screens)
+    infos.push_back(describeScreen(screen));
+
+  const int chosen = emerald::select_notch_display(
+      infos, loadDisplayPreference(), self.forceMenu);
+  if (chosen >= 0 && chosen < static_cast<int>(screens.count)) {
+    if (self.statusItem) {
+      [NSStatusBar.systemStatusBar removeStatusItem:self.statusItem];
+      self.statusItem = nil;
     }
+    [self.notch showOnScreen:screens[chosen]];
+    if (!self.demoMode)
+      [self.notch.player start];
+    return;
   }
   [self.notch.player stop];
   if (self.statusItem)
@@ -895,6 +962,122 @@ int run_headless_test() {
   button.target = self;
   button.action = @selector(statusBarClicked:);
   [button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
+}
+
+- (void)addDisplayMenuTo:(NSMenu *)menu {
+  NSMenu *sub = [[NSMenu alloc] init];
+  const auto pref = loadDisplayPreference();
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  std::vector<emerald::DisplayInfo> infos;
+  infos.reserve(screens.count);
+  for (NSScreen *screen in screens)
+    infos.push_back(describeScreen(screen));
+
+  NSMenuItem *autoItem =
+      [[NSMenuItem alloc] initWithTitle:@"Auto (Notch Display)"
+                                 action:@selector(menuPickDisplayAuto:)
+                          keyEquivalent:@""];
+  autoItem.target = self;
+  autoItem.state = (!self.forceMenu && pref.mode == emerald::DisplayMode::Auto)
+                       ? NSControlStateValueOn
+                       : NSControlStateValueOff;
+  [sub addItem:autoItem];
+
+  if (!infos.empty()) {
+    [sub addItem:[NSMenuItem separatorItem]];
+    const int matched = pref.mode == emerald::DisplayMode::Specific
+                            ? emerald::select_notch_display(infos, pref, false)
+                            : -1;
+    // Count duplicate names so identical monitors stay distinguishable.
+    NSMutableDictionary<NSString *, NSNumber *> *counts =
+        [NSMutableDictionary dictionary];
+    for (const auto &info : infos) {
+      NSString *name = [NSString stringWithUTF8String:info.name.c_str()];
+      counts[name] = @(counts[name].integerValue + 1);
+    }
+    NSMutableDictionary<NSString *, NSNumber *> *seen =
+        [NSMutableDictionary dictionary];
+    for (int i = 0; i < static_cast<int>(infos.size()); ++i) {
+      const auto &info = infos[i];
+      NSString *base = [NSString stringWithUTF8String:info.name.c_str()];
+      NSString *title = base;
+      if (counts[base].integerValue > 1) {
+        NSInteger idx = seen[base].integerValue + 1;
+        seen[base] = @(idx);
+        title = [NSString stringWithFormat:@"%@ (%ld)", base, (long)idx];
+      }
+      NSMenuItem *item =
+          [[NSMenuItem alloc] initWithTitle:title
+                                     action:@selector(menuPickDisplayScreen:)
+                              keyEquivalent:@""];
+      item.target = self;
+      item.representedObject = @{
+        @"id" : [NSString stringWithUTF8String:info.id.c_str()],
+        @"name" : base,
+      };
+      item.state = (!self.forceMenu && matched == i) ? NSControlStateValueOn
+                                                     : NSControlStateValueOff;
+      [sub addItem:item];
+    }
+    if (!self.forceMenu && pref.mode == emerald::DisplayMode::Specific &&
+        matched < 0) {
+      NSString *saved =
+          pref.target_name.empty()
+              ? @"Saved Display"
+              : [NSString stringWithUTF8String:pref.target_name.c_str()];
+      NSMenuItem *missing = [[NSMenuItem alloc]
+          initWithTitle:[saved stringByAppendingString:@" (Disconnected)"]
+                 action:nil
+          keyEquivalent:@""];
+      missing.enabled = NO;
+      missing.state = NSControlStateValueOn;
+      [sub addItem:missing];
+    }
+  }
+
+  [sub addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *barItem =
+      [[NSMenuItem alloc] initWithTitle:@"Menu Bar Only"
+                                 action:@selector(menuPickDisplayMenuBar:)
+                          keyEquivalent:@""];
+  barItem.target = self;
+  barItem.state =
+      (self.forceMenu || pref.mode == emerald::DisplayMode::MenuBarOnly)
+          ? NSControlStateValueOn
+          : NSControlStateValueOff;
+  [sub addItem:barItem];
+
+  NSMenuItem *parent = [[NSMenuItem alloc] initWithTitle:@"Display"
+                                                  action:nil
+                                           keyEquivalent:@""];
+  parent.submenu = sub;
+  [menu addItem:parent];
+}
+
+- (void)menuPickDisplayAuto:(id)sender {
+  (void)sender;
+  self.forceMenu = NO;
+  saveDisplayPreference({emerald::DisplayMode::Auto, {}, {}});
+  [self placeSurface:nil];
+}
+
+- (void)menuPickDisplayMenuBar:(id)sender {
+  (void)sender;
+  self.forceMenu = NO;
+  saveDisplayPreference({emerald::DisplayMode::MenuBarOnly, {}, {}});
+  [self placeSurface:nil];
+}
+
+- (void)menuPickDisplayScreen:(NSMenuItem *)sender {
+  NSDictionary *info = sender.representedObject;
+  if (![info isKindOfClass:[NSDictionary class]])
+    return;
+  NSString *target_id = info[@"id"] ?: @"";
+  NSString *target_name = info[@"name"] ?: @"";
+  self.forceMenu = NO;
+  saveDisplayPreference({emerald::DisplayMode::Specific, target_id.UTF8String,
+                         target_name.UTF8String});
+  [self placeSurface:nil];
 }
 
 - (void)statusBarClicked:(id)sender {
@@ -958,6 +1141,7 @@ int run_headless_test() {
   }
 
   [menu addItem:[NSMenuItem separatorItem]];
+  [self addDisplayMenuTo:menu];
   NSMenuItem *renameItem =
       [[NSMenuItem alloc] initWithTitle:@"Rename Pet..."
                                  action:@selector(menuRenamePet:)

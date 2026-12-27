@@ -1,4 +1,5 @@
 #import "Notch.h"
+#include "DisplaySelection.hpp"
 #import "NotchSpace.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -113,6 +114,7 @@ struct Spring {
   id _motionTimer; // CADisplayLink on macOS 14+, NSTimer on Ventura.
   CFTimeInterval _lastTick;
   NSRect _compact;
+  NSRect _screenFrame;
   id _outside;
   emerald::DashboardUsage _usage;
   NSUInteger _page;
@@ -131,11 +133,24 @@ struct Spring {
 }
 - (void)showOnScreen:(NSScreen *)screen {
   [self hide];
-  const CGFloat left = NSMaxX(screen.auxiliaryTopLeftArea);
-  const CGFloat right = NSMinX(screen.auxiliaryTopRightArea);
-  CGFloat h = screen.safeAreaInsets.top;
-  _compact =
-      NSMakeRect(left - 38, NSMaxY(screen.frame) - h, right - left + 76, h);
+  _screenFrame = screen.frame;
+  emerald::DisplayInfo info;
+  info.frame = {screen.frame.origin.x, screen.frame.origin.y,
+                screen.frame.size.width, screen.frame.size.height};
+  info.visible_frame = {
+      screen.visibleFrame.origin.x, screen.visibleFrame.origin.y,
+      screen.visibleFrame.size.width, screen.visibleFrame.size.height};
+  info.aux_left = {screen.auxiliaryTopLeftArea.origin.x,
+                   screen.auxiliaryTopLeftArea.origin.y,
+                   screen.auxiliaryTopLeftArea.size.width,
+                   screen.auxiliaryTopLeftArea.size.height};
+  info.aux_right = {screen.auxiliaryTopRightArea.origin.x,
+                    screen.auxiliaryTopRightArea.origin.y,
+                    screen.auxiliaryTopRightArea.size.width,
+                    screen.auxiliaryTopRightArea.size.height};
+  info.safe_top = screen.safeAreaInsets.top;
+  const auto compact = emerald::compute_compact_notch_rect(info);
+  _compact = NSMakeRect(compact.x, compact.y, compact.width, compact.height);
   // Keep the soft edge outside the hit area, even with another screen above.
   _shadowPanel = panel();
   _shadowPanel.ignoresMouseEvents = YES;
@@ -314,9 +329,12 @@ struct Spring {
   [self syncMeter];
   // The expanded panel includes 10 pt on each side for the curved shoulders.
   CGFloat width = MAX(640, _compact.size.width + 20);
+  CGFloat x = floor(NSMidX(_compact) - width / 2);
+  if (NSWidth(_screenFrame) >= width) {
+    x = std::clamp(x, NSMinX(_screenFrame), NSMaxX(_screenFrame) - width);
+  }
   NSRect frame =
-      NSMakeRect(floor(NSMidX(_compact) - width / 2), NSMinY(_compact) - 205,
-                 width, _compact.size.height + 205);
+      NSMakeRect(x, NSMinY(_compact) - 205, width, _compact.size.height + 205);
   [_panel setFrame:frame display:NO];
   self.toolTip = nil;
   _page = 0;

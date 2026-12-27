@@ -48,6 +48,7 @@ cmake -S . -B build/menubar -DEMERALD_MENUBAR=ON -DBUILD_TESTING=ON -DEMERALD_UP
 cmake --build build/menubar --parallel 6
 
 if [[ "$mode" == "test" ]]; then
+  build/menubar/menubar/display_selection_test
   build/menubar/menubar/now_playing_test
   build/menubar/menubar/monitor_test
   build/menubar/menubar/integrations_test "$PWD/menubar"

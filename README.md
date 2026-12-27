@@ -50,7 +50,7 @@ Skill files live in [`.agents/skills/custom-pet/SKILL.md`](.agents/skills/custom
 
 ![Expanded notch with demo threads and remaining quotas](docs/screenshots/notch.png)
 
-Build and launch `build/Emerald.app` with the bundled companion. On a MacBook with a notch, emerald sits beside the camera, even when an external display is primary. Other displays use the menu bar icon.
+Build and launch `build/Emerald.app` with the bundled companion. By default, emerald sits beside a MacBook’s notch and falls back to the menu bar icon when none is present. Right-click **Display** to move the notch to an external screen or keep it in the menu bar only.
 
 ```sh
 ./scripts/menubar
@@ -61,6 +61,7 @@ Build and launch `build/Emerald.app` with the bundled companion. On a MacBook wi
 - **Quota** — See the percentage left for each provider’s 5h and weekly quotas. Hover over a bar for its reset time.
 - **Threads** — Each page shows up to four threads. Hover for the full title or click the list to change pages. Standalone sessions show their CLI name.
 - **Move away** — The garden closes after 100 ms. Press Esc or click outside to close it immediately.
+- **Right-click → Display** — Choose Auto, a specific built-in or external display, or Menu Bar Only.
 - **Right-click → Integrations** — Toggle [T3 Code activity](docs/agent-signals.md) or add [CLI hooks](docs/cli-chime.md). In Codex, trust the emerald hooks in `/hooks`.
 - **Sound Effects** — Mute all chimes without removing hooks.
 - **Right-click → Preview Coding** — Try the headphones and activity bars.
