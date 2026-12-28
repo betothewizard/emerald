@@ -16,17 +16,49 @@ input:focus{outline:2px solid #86efc1}
 details{margin:24px 0;border-block:1px solid #344152}
 summary{display:list-item;cursor:pointer;margin:16px 0}
 button{background:#86efc1;color:#082d24;font-weight:700;border:none;cursor:pointer}
-button:disabled{opacity:.6}
+button:disabled{opacity:.55;cursor:default}
+[hidden]{display:none!important}
+.row,.network{display:flex;align-items:center;gap:12px}
+.row{justify-content:space-between;margin:8px 0;font-size:14px}
+.link{padding:10px 0;width:auto;font-weight:600;background:none;color:#86efc1}
+#options{background:#1d2736;border:1px solid #344152;border-radius:14px;overflow:hidden}
+#nearby{max-height:clamp(162px,32vh,270px);overflow-y:auto}
+.network{font-weight:500;text-align:left;background:none;color:inherit;border-radius:0;min-height:52px}
+.network:hover,.network:focus-visible{background:#26374a}
+.network span{flex:1;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+.network::after{content:"›";color:#a4b6c9;font-size:20px;line-height:1}
+#nearby button+button,#other,#keep{border-top:1px solid #344152}
+#other,#keep{color:#86efc1;font-size:15px}
+#scanStatus{padding:16px 14px;margin:0}
+#choice{overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:isolate;font-size:16px}
+#back{flex-shrink:0}
+.signal{display:flex;align-items:flex-end;gap:2px;width:18px;height:16px}
+.signal i{width:3px;border-radius:2px;background:#86efc1}
+.signal i.dim{background:#536379}
 #msg{margin-top:16px;color:#ffd597}
 </style>
 <header><svg viewBox="0 0 22 20" width="26" height="24" fill="currentColor"><path d="M0 4h6v2h3v2h2v2H5V8H2V6H0zM12 8V4h3V2h6v4h-3v2h-4v4h-2v4h-2V9z"/></svg>emerald</header>
 <h1>Connect to Wi-Fi</h1>
-<p id="help">Enter the name and password of your 2.4 GHz home network.</p>
+<p>Choose a 2.4 GHz network that uses a Wi-Fi password.</p>
 <form id="setup" method="post" action="/save" autocomplete="off">
+<section id="picker">
+<div class="row"><strong>Available networks</strong><button type="button" id="refresh" class="link">↻ Refresh</button></div>
+<div id="options">
+<p id="scanStatus" role="status">Scanning…</p>
+<div id="nearby"></div>
+<button type="button" class="network" id="other">Other network…</button>
+<button type="button" class="network" id="keep" hidden>Keep saved Wi-Fi</button>
+</div>
+</section>
+<div class="row" id="selection" hidden><strong id="choice"></strong><button class="link" id="back" type="button">Change</button></div>
+<div id="manual" hidden>
 <label for="ssid">Wi-Fi name</label>
-<input id="ssid" autocapitalize="none" spellcheck="false" maxlength="32" required>
+<input id="ssid" autocapitalize="none" spellcheck="false" maxlength="32" required disabled>
+</div>
+<div id="credentials" hidden>
 <label for="password">Wi-Fi password</label>
-<input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required>
+<input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required disabled>
+</div>
 <details>
 <summary>Mac companion · Optional</summary>
 <p>For live usage, enter both values. Leave both blank to keep the current pairing.</p>
@@ -42,28 +74,100 @@ button:disabled{opacity:.6}
 <script>
 const el = id => document.getElementById(id);
 const submitButton = el('submit');
-const fields = ['ssid', 'password', 'url', 'token'].map(el);
-if (location.search === '?saved') {
-  el('help').textContent = 'Leave both Wi-Fi fields blank to keep your saved network. Enter both to change it.';
-  el('ssid').required = el('password').required = false;
+const headers = {'X-Emerald-Setup':'1'};
+const saved = location.search === '?saved';
+el('keep').hidden = !saved;
+function choose(name, manual = false) {
+  el('picker').hidden = true;
+  el('selection').hidden = false;
+  el('choice').textContent = name || (manual ? 'Other network' : 'Saved Wi-Fi');
+  el('manual').hidden = el('ssid').disabled = !manual;
+  el('ssid').value = name;
+  el('credentials').hidden = el('password').disabled = !manual && !name;
+  el('password').value = '';
+  submitButton.disabled = false;
+  if (manual) el('ssid').focus();
+  else if (name) el('password').focus();
 }
+el('back').onclick = () => {
+  el('picker').hidden = false;
+  el('selection').hidden = el('manual').hidden = el('credentials').hidden = true;
+  el('ssid').value = el('password').value = el('msg').textContent = '';
+  el('ssid').disabled = el('password').disabled = submitButton.disabled = true;
+};
+el('other').onclick = () => choose('', true);
+el('keep').onclick = () => choose('');
+
+function network(name, rssi) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'network';
+  const label = document.createElement('span');
+  label.textContent = name;
+  const signal = document.createElement('div');
+  signal.className = 'signal';
+  const bars = 1 + [-80,-70,-60].filter(level => rssi >= level).length;
+  signal.setAttribute('role', 'img');
+  signal.setAttribute('aria-label', bars + ' of 4 bars');
+  for (let i = 0; i < 4; i++) {
+    const bar = document.createElement('i');
+    bar.style.height = (4 + i * 4) + 'px';
+    if (i >= bars) bar.className = 'dim';
+    signal.append(bar);
+  }
+  button.append(signal, label);
+  button.onclick = () => choose(name);
+  return button;
+}
+
+async function scan() {
+  const status = el('scanStatus');
+  el('refresh').disabled = true;
+  el('nearby').textContent = '';
+  status.hidden = false;
+  status.textContent = 'Scanning…';
+  try {
+    const response = await fetch('/scan', {method:'POST', headers});
+    if (!response.ok) throw Error();
+    const networks = new Map();
+    for (const row of (await response.text()).split('\n')) {
+      const [strength, name] = row.split('\t');
+      if (!name || name.includes('\uFFFD')) continue;
+      networks.set(name, Math.max(networks.get(name) ?? -128, Number(strength)));
+    }
+    for (const [name, rssi] of [...networks].sort((a,b) => b[1] - a[1]))
+      el('nearby').append(network(name, rssi));
+    status.hidden = networks.size > 0;
+    status.textContent = 'No compatible networks found. Try refreshing or enter a name below.';
+  } catch {
+    status.textContent = 'Scan failed. Try refreshing or enter a name below.';
+  } finally {
+    el('refresh').disabled = false;
+  }
+}
+el('refresh').onclick = scan;
+scan();
+
 el('setup').onsubmit = async e => {
   e.preventDefault();
+  if (submitButton.disabled) return;
+  el('back').disabled = true;
   submitButton.disabled = true;
   el('msg').textContent = 'Sending to emerald…';
   try {
-    const response = await fetch('/save', {method:'POST', headers:{'X-Emerald-Setup':'1'},
+    const fields = ['ssid', 'password', 'url', 'token'].map(el);
+    const response = await fetch('/save', {method:'POST', headers,
       body:fields.map(f => f.value).join('\n')});
     el('msg').textContent = await response.text();
     if (response.ok) {
       el('setup').reset();
+      el('selection').hidden = el('credentials').hidden = el('manual').hidden = true;
       return;
     }
   } catch {
     el('msg').textContent = 'Check the screen on emerald. If setup is still open, reconnect and try again.';
   }
-  submitButton.disabled = false;
+  el('back').disabled = submitButton.disabled = false;
 };
-submitButton.disabled = false;
 </script>
 </html>

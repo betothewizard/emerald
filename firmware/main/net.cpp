@@ -26,7 +26,11 @@ constexpr const char *kTag = "emerald_net";
 constexpr size_t kMaxResponseBytes = 32 * 1024;
 constexpr time_t kMinValidUnixTime = 1700000000;
 
-NetworkSettings settings;
+NetworkProfiles profiles;
+const NetworkSettings &settings = profiles.primary;
+std::atomic<bool> testing_network{false};
+// Only touched by the Wi-Fi event loop after startup.
+size_t network_index = 0;
 char mac_certificate[1024]{};
 SemaphoreHandle_t state_mutex = nullptr;
 TaskHandle_t poller_task = nullptr;
@@ -45,12 +49,30 @@ std::string build_url(const char *path) {
   return base + path;
 }
 
+esp_err_t select_network(size_t index) {
+  const char *ssid = index ? profiles.others[index - 1].ssid : settings.ssid;
+  const char *password =
+      index ? profiles.others[index - 1].password : settings.password;
+  wifi_config_t cfg{};
+  memcpy(cfg.sta.ssid, ssid, strlen(ssid));
+  memcpy(cfg.sta.password, password, strlen(password));
+  cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+  return esp_wifi_set_config(WIFI_IF_STA, &cfg);
+}
+
 void wifi_event_handler(void *, esp_event_base_t base, int32_t id, void *) {
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
     esp_wifi_connect();
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-    wifi_connected.store(false);
+    const bool was_connected = wifi_connected.exchange(false);
     ++disconnects;
+    // Retry a dropped link once. On a failed join, try the next saved
+    // network. Never let a fallback validate a bad password during setup.
+    if (!was_connected && !testing_network.load()) {
+      const auto next = profiles.next(network_index);
+      if (next != network_index && select_network(next) == ESP_OK)
+        network_index = next;
+    }
     esp_wifi_connect();
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     wifi_connected.store(true);
@@ -261,7 +283,7 @@ bool net_start() {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-  const bool trial = setup_network(settings);
+  const auto setup = setup_network(profiles);
   if (!settings.ssid[0]) {
     ESP_ERROR_CHECK(esp_wifi_deinit());
     ESP_LOGI(kTag, "Using offline mode");
@@ -273,13 +295,9 @@ bool net_start() {
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
       IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, nullptr, nullptr));
 
-  wifi_config_t wifi_cfg = {};
-  std::memcpy(wifi_cfg.sta.ssid, settings.ssid, std::strlen(settings.ssid));
-  std::memcpy(wifi_cfg.sta.password, settings.password,
-              std::strlen(settings.password));
-  wifi_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-  ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
+  testing_network.store(setup == SetupResult::wifi);
+  ESP_ERROR_CHECK(select_network(0));
   if (settings.url[0]) {
     if (load_mac_certificate(settings, mac_certificate,
                              sizeof(mac_certificate)))
@@ -290,10 +308,11 @@ bool net_start() {
                         : ESP_ERR_NO_MEM);
   }
   ESP_ERROR_CHECK(esp_wifi_start());
-  if (trial) {
+  if (setup != SetupResult::unchanged) {
     for (int i = 0; i < 200 && !wifi_connected.load(); ++i)
       vTaskDelay(pdMS_TO_TICKS(100));
-    setup_finish(settings, wifi_connected.load());
+    setup_finish(profiles, wifi_connected.load());
+    testing_network.store(false);
   }
   return settings.url[0] != 0;
 }

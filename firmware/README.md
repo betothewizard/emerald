@@ -40,16 +40,25 @@ idf.py -p /dev/cu.usbmodem* flash
 1. Scan the first QR code to join the private `emerald-XXXX` Wi-Fi network.
    Stay connected if your phone warns that it has no internet.
 2. Scan the next QR code or open `http://192.168.4.1` on that device.
-3. Enter a 2.4 GHz WPA2 home network and password. For live usage, expand
-   **Mac companion** and enter both the URL and the device token.
+3. Choose a 2.4 GHz WPA2 Personal network and enter its password. Use
+   **Refresh** to scan again or **Other network** to type a hidden name.
+   For first-time pairing, expand **Mac companion** and enter the URL and
+   device token. Leave these blank when changing only Wi-Fi.
 4. Tap **Connect**. The setup network closes. Check the board for the result.
    If Wi-Fi fails, scan the new code and try again. The previous settings
    stay saved until the board gets an IP address on the new network.
 
 To change settings, hold **BOOT** for 3 seconds while the dashboard is running,
-then release. Leave both fields in a section blank to keep its saved values.
+then release. Choose **Keep saved Wi-Fi** to edit only the Mac pairing.
 Tap **Skip** or **Cancel** on the board to exit. Setup expires after 10 minutes.
 Without a companion the pet still works and the dashboard reads `DEMO`.
+
+The board remembers the last five distinct networks you configured, including
+the one saved by older firmware. It tries the newest first, then cycles through
+the others if it cannot join. Saving a sixth network replaces the oldest.
+Networks that require a web login or an enterprise identity are unsupported.
+If the board joins Wi-Fi but shows `OFFLINE`, check that the network allows
+devices to reach each other and supports local name discovery.
 
 ### Live usage
 

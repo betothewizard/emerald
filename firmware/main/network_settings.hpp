@@ -5,12 +5,57 @@
 #include <string_view>
 
 namespace emerald::fw {
-// Persist as a single NVS blob. Change the key when the layout changes.
+struct WifiNetwork {
+  char ssid[33]{};
+  char password[64]{};
+};
+
+// Exact network_v1 blob layout, also used for a single setup submission.
 struct NetworkSettings {
   char ssid[33]{};
   char password[64]{};
   char url[161]{};
   char token[129]{};
+
+  bool valid() const {
+    return ssid[0] && !ssid[32] && !password[63] && !url[160] && !token[128];
+  }
+};
+static_assert(sizeof(NetworkSettings) == 387);
+
+// network_v2. Pairing belongs to the device, independent of the Wi-Fi in use.
+struct NetworkProfiles {
+  static constexpr size_t capacity = 5;
+  NetworkSettings primary{};
+  WifiNetwork others[capacity - 1]{};
+
+  bool valid() const {
+    if (!primary.valid())
+      return false;
+    for (const auto &entry : others)
+      if (entry.ssid[32] || entry.password[63])
+        return false;
+    return true;
+  }
+
+  // Prepare in RAM. Only persist this list once the new network gets an IP.
+  void promote(const NetworkSettings &candidate) {
+    if (primary.ssid[0] && strcmp(primary.ssid, candidate.ssid)) {
+      size_t i = 0;
+      while (i < capacity - 2 && others[i].ssid[0] &&
+             strcmp(others[i].ssid, candidate.ssid))
+        ++i;
+      for (; i > 0; --i)
+        others[i] = others[i - 1];
+      memcpy(others[0].ssid, primary.ssid, sizeof(primary.ssid));
+      memcpy(others[0].password, primary.password, sizeof(primary.password));
+    }
+    primary = candidate;
+  }
+
+  size_t next(size_t index) const {
+    return index < capacity - 1 && others[index].ssid[0] ? index + 1 : 0;
+  }
 };
 
 inline bool valid_origin(std::string_view url) {

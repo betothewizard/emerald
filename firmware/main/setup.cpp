@@ -24,7 +24,7 @@ namespace {
 #endif
 
 constexpr char tag[] = "emerald_setup";
-constexpr char key[] = "network_v1";
+constexpr char key[] = "network_v2";
 constexpr char page_url[] = "http://192.168.4.1";
 constexpr uint32_t enter_setup = 0x45534D01, retry_setup = 0x45534D02;
 RTC_NOINIT_ATTR uint32_t next_boot;
@@ -35,23 +35,29 @@ struct Portal {
   std::atomic<bool> submitted{false};
 };
 
-bool load(NetworkSettings &settings) {
+bool load(NetworkProfiles &profiles) {
   nvs_handle_t handle;
   if (nvs_open("emerald", NVS_READONLY, &handle) != ESP_OK)
     return false;
-  size_t size = sizeof(settings);
-  auto err = nvs_get_blob(handle, key, &settings, &size);
+  size_t size = sizeof(profiles);
+  auto err = nvs_get_blob(handle, key, &profiles, &size);
+  bool ok = err == ESP_OK && size == sizeof(profiles) && profiles.valid();
+  if (err == ESP_ERR_NVS_NOT_FOUND) {
+    // Read legacy settings in place. A normal boot never rewrites flash.
+    size = sizeof(profiles.primary);
+    ok = nvs_get_blob(handle, "network_v1", &profiles.primary, &size) ==
+             ESP_OK &&
+         size == sizeof(profiles.primary) && profiles.primary.valid();
+  }
   nvs_close(handle);
-  return err == ESP_OK && size == sizeof(settings) && settings.ssid[0] &&
-         !settings.ssid[32] && !settings.password[63] && !settings.url[160] &&
-         !settings.token[128];
+  return ok;
 }
 
-bool save(const NetworkSettings &settings) {
+bool save(const NetworkProfiles &profiles) {
   nvs_handle_t handle;
   if (nvs_open("emerald", NVS_READWRITE, &handle) != ESP_OK)
     return false;
-  bool ok = nvs_set_blob(handle, key, &settings, sizeof(settings)) == ESP_OK &&
+  bool ok = nvs_set_blob(handle, key, &profiles, sizeof(profiles)) == ESP_OK &&
             nvs_commit(handle) == ESP_OK;
   nvs_close(handle);
   return ok;
@@ -71,16 +77,59 @@ esp_err_t page(httpd_req_t *r) {
   return httpd_resp_sendstr(r, html);
 }
 
-esp_err_t submit(httpd_req_t *r) {
+bool setup_request(httpd_req_t *r) {
   auto &portal = *static_cast<Portal *>(r->user_ctx);
   char host[32], header[4];
   // Cross-origin forms cannot set this header. No CORS or OPTIONS handler.
-  if (portal.submitted.load() ||
-      httpd_req_get_hdr_value_str(r, "Host", host, sizeof(host)) != ESP_OK ||
-      strcmp(host, "192.168.4.1") != 0 ||
-      httpd_req_get_hdr_value_str(r, "X-Emerald-Setup", header,
-                                  sizeof(header)) != ESP_OK ||
-      strcmp(header, "1") != 0 || r->content_len > 512)
+  return !portal.submitted.load() &&
+         httpd_req_get_hdr_value_str(r, "Host", host, sizeof(host)) == ESP_OK &&
+         !strcmp(host, "192.168.4.1") &&
+         httpd_req_get_hdr_value_str(r, "X-Emerald-Setup", header,
+                                     sizeof(header)) == ESP_OK &&
+         !strcmp(header, "1");
+}
+
+esp_err_t scan(httpd_req_t *r) {
+  if (!setup_request(r) || r->content_len)
+    return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Invalid request.");
+
+  // One setup client. Block the HTTP task only, keeping touch and QR live.
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  if (esp_wifi_scan_start(nullptr, true) != ESP_OK) {
+    esp_wifi_clear_ap_list();
+    return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Scan failed.");
+  }
+  // Send only signal strength and visible, compatible names. No saved
+  // credentials or BSSIDs. Let the phone sort and deduplicate access points.
+  std::string list;
+  wifi_ap_record_t ap{};
+  while (esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
+    if (ap.authmode != WIFI_AUTH_WPA2_PSK &&
+        ap.authmode != WIFI_AUTH_WPA_WPA2_PSK &&
+        ap.authmode != WIFI_AUTH_WPA2_WPA3_PSK)
+      continue;
+    const char *name = reinterpret_cast<const char *>(ap.ssid);
+    std::string_view ssid(name, strnlen(name, sizeof(ap.ssid)));
+    if (ssid.empty() || ssid.size() > 32 ||
+        std::any_of(ssid.begin(), ssid.end(),
+                    [](unsigned char c) { return c < 32 || c == 127; }))
+      continue;
+    list += std::to_string(ap.rssi);
+    list += '\t';
+    list.append(ssid);
+    list += '\n';
+    if (list.size() >= 4096)
+      break;
+  }
+  esp_wifi_clear_ap_list();
+  httpd_resp_set_type(r, "text/plain; charset=utf-8");
+  return httpd_resp_send(r, list.data(), list.size());
+}
+
+esp_err_t submit(httpd_req_t *r) {
+  auto &portal = *static_cast<Portal *>(r->user_ctx);
+  if (!setup_request(r) || r->content_len > 512)
     return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Invalid request.");
   std::string body(r->content_len, '\0');
   for (size_t i = 0; i < body.size();) {
@@ -163,10 +212,11 @@ bool load_mac_certificate(const NetworkSettings &settings, char *pem,
   return matched;
 }
 
-bool setup_network(NetworkSettings &settings) {
-  bool saved = load(settings);
+SetupResult setup_network(NetworkProfiles &profiles) {
+  bool saved = load(profiles);
   if (!saved)
-    settings = {};
+    profiles = {};
+  auto &settings = profiles.primary;
 #ifdef EMERALD_PAIR_MAC
   // Only migrate a pre-existing pairing when its origin matches exactly.
   if (saved && settings.token[0] && !strcmp(settings.url, previous_origin)) {
@@ -179,7 +229,7 @@ bool setup_network(NetworkSettings &settings) {
     ESP_ERROR_CHECK(nvs_commit(handle));
     nvs_close(handle);
     strcpy(settings.url, mac_origin);
-    if (!save(settings)) {
+    if (!save(profiles)) {
       ESP_LOGE(tag, "Could not save the new companion URL");
     } else {
       ESP_LOGI(tag, "Saved mDNS companion URL");
@@ -189,10 +239,10 @@ bool setup_network(NetworkSettings &settings) {
   const uint32_t reason = esp_reset_reason() == ESP_RST_SW ? next_boot : 0;
   next_boot = 0;
   if (saved && reason != enter_setup && reason != retry_setup)
-    return false;
+    return SetupResult::unchanged;
 
   auto *netif = esp_netif_create_default_wifi_ap();
-  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
   wifi_config_t ap{};
   uint8_t mac[6];
   ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_AP, mac));
@@ -223,8 +273,11 @@ bool setup_network(NetworkSettings &settings) {
   route.handler = page;
   route.user_ctx = &portal;
   ESP_ERROR_CHECK(httpd_register_uri_handler(server, &route));
-  route.uri = "/save";
+  route.uri = "/scan";
   route.method = HTTP_POST;
+  route.handler = scan;
+  ESP_ERROR_CHECK(httpd_register_uri_handler(server, &route));
+  route.uri = "/save";
   route.handler = submit;
   ESP_ERROR_CHECK(httpd_register_uri_handler(server, &route));
   bool joined = false;
@@ -251,17 +304,23 @@ bool setup_network(NetworkSettings &settings) {
   esp_netif_destroy_default_wifi(netif);
   lv_obj_clean(lv_screen_active());
   if (!portal.submitted.load())
-    return false;
-  settings = portal.candidate;
+    return SetupResult::unchanged;
+  const auto change =
+      !strcmp(portal.candidate.ssid, settings.ssid) &&
+              !strcmp(portal.candidate.password, settings.password)
+          ? SetupResult::pairing_only
+          : SetupResult::wifi;
+  profiles.promote(portal.candidate);
   message("Connecting...", "Checking Wi-Fi before saving.");
-  return true;
+  return change;
 }
 
-void setup_finish(const NetworkSettings &settings, bool connected) {
-  bool ok = connected && save(settings);
+void setup_finish(const NetworkProfiles &profiles, bool connected) {
+  bool ok = connected && save(profiles);
   if (ok) {
-    message("Wi-Fi connected",
-            settings.url[0] ? "Syncing usage..." : "Saved. No Mac paired yet.");
+    message("Wi-Fi connected", profiles.primary.url[0]
+                                   ? "Syncing usage..."
+                                   : "Saved. No Mac paired yet.");
   } else {
     message(connected ? "Could not save" : "Could not join Wi-Fi",
             "Settings unchanged. Restarting setup.");
