@@ -1,6 +1,8 @@
 #include "storage.hpp"
 #include "defaults.hpp"
 #include "usage_json.hpp"
+#include "volume.hpp"
+#include <atomic>
 #include <esp_log.h>
 #include <nvs.h>
 #include <nvs_flash.h>
@@ -9,6 +11,8 @@ namespace emerald::fw {
 namespace {
 constexpr const char *kTag = "emerald_nvs";
 constexpr const char *kNamespace = "emerald";
+constexpr char kVolumeKey[] = "chime_volume";
+std::atomic<uint8_t> volume{default_volume};
 constexpr const char *kPetNameKey = "pet_name";
 } // namespace
 
@@ -20,6 +24,31 @@ void storage_init() {
     err = nvs_flash_init();
   }
   ESP_ERROR_CHECK(err);
+  nvs_handle_t handle;
+  if (nvs_open(kNamespace, NVS_READONLY, &handle) == ESP_OK) {
+    uint8_t saved;
+    if (nvs_get_u8(handle, kVolumeKey, &saved) == ESP_OK && valid_volume(saved))
+      volume.store(saved);
+    nvs_close(handle);
+  }
+}
+
+uint8_t storage_volume() { return volume.load(); }
+
+bool storage_save_volume(uint8_t percent) {
+  if (!valid_volume(percent))
+    return false;
+  if (percent == volume.load())
+    return true;
+  nvs_handle_t handle;
+  if (nvs_open(kNamespace, NVS_READWRITE, &handle) != ESP_OK)
+    return false;
+  const bool saved = nvs_set_u8(handle, kVolumeKey, percent) == ESP_OK &&
+                     nvs_commit(handle) == ESP_OK;
+  nvs_close(handle);
+  if (saved)
+    volume.store(percent);
+  return saved;
 }
 
 std::string storage_load_pet_name() {

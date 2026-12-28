@@ -4,6 +4,7 @@ idf_component_register(
         "hw.cpp"
         "../audio/speaker.cpp"
         "storage.cpp"
+        "volume_control.cpp"
         "net.cpp"
         "setup.cpp"
         "../../display/scene.cpp"

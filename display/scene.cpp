@@ -569,6 +569,11 @@ void mount(const DashboardUsage &initial) {
   box(0, dashboard_y, width, height - dashboard_y, 0x19192e);
   title =
       label(13, 8, default_pet_name.data(), 0x89ffca, &lv_font_montserrat_16);
+#ifdef ESP_PLATFORM
+  // Leave space for the board's speaker control, even with a long pet name.
+  lv_obj_set_width(title, 174);
+  lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+#endif
   badge = label(222, 10, "DEMO", 0xffda9d, &lv_font_montserrat_12);
   lv_obj_set_width(badge, 60);
   lv_obj_set_style_text_align(badge, LV_TEXT_ALIGN_RIGHT, 0);

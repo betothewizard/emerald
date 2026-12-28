@@ -117,6 +117,11 @@ Run the LAN companion on the paired Mac. Right-click emerald and choose
 **Sound Effects → ESP32**, then **Test Sound**. Choose **Mac** for local
 playback or **Off** to silence both. New installs default to Mac.
 
+Tap the speaker next to the board's status badge to choose **Off**, **5%**
+(default), **25%**, **50%**, **75%**, or **100%**. The board remembers the
+setting after power loss. These levels scale the original PCM signal and
+leave Mac playback unchanged.
+
 The board waits for a completion signal independently of usage refreshes.
 Offline events are dropped. During playback, a burst can leave one pending
 chime. The board plays its own copy of `menubar/done.wav`.

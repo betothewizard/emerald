@@ -4,6 +4,7 @@
 #include "scene.hpp"
 #include "setup.hpp"
 #include "storage.hpp"
+#include "volume_control.hpp"
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -58,6 +59,9 @@ extern "C" void app_main(void) {
   emerald::mount(initial);
   emerald::show_name(emerald::fw::storage_load_pet_name());
 
+  emerald::fw::mount_volume_control();
+  ESP_LOGI(kTag, "Speaker level %u%%",
+           static_cast<unsigned>(emerald::fw::storage_volume()));
   bool was_touching = false;
   uint32_t last_anim_ms = 0;
 
@@ -67,7 +71,9 @@ extern "C" void app_main(void) {
 
     int tx = 0, ty = 0;
     const bool touching = emerald::fw::hw_read_touch(tx, ty);
-    if (touching && !was_touching) {
+    const bool tapped = touching && !was_touching;
+    const bool handled = emerald::fw::volume_control(now_ms, tapped, tx, ty);
+    if (tapped && !handled) {
       if (emerald::tap(tx, ty, now_ms) == emerald::Action::Reload) {
         emerald::fw::net_trigger_reload();
       }

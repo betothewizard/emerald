@@ -2,6 +2,7 @@
 #include "hw.hpp"
 #include "setup.hpp"
 #include "speaker.hpp"
+#include "storage.hpp"
 #include "usage_json.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -162,9 +163,10 @@ void speaker_loop(void *) {
     // Coalesce bursts to one pending chime. Ignore work from an old connection.
     uint32_t epoch = 0;
     xTaskNotifyWait(0, UINT32_MAX, &epoch, portMAX_DELAY);
+    const auto percent = storage_volume();
     if (wifi_connected && epoch == disconnects.load() &&
-        play_chime(hw_i2c_bus())) {
-      ESP_LOGI(kTag, "Chime sent");
+        play_chime(hw_i2c_bus(), percent)) {
+      ESP_LOGI(kTag, "Chime sent at %u%%", static_cast<unsigned>(percent));
     } else {
       ESP_LOGW(kTag, "Chime skipped");
     }

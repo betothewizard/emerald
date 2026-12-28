@@ -111,7 +111,7 @@ esp_err_t initCodec() {
   return (actual & muteBits) || gain != volume ? ESP_ERR_INVALID_STATE : ESP_OK;
 }
 
-bool stream(const uint8_t *pcm, size_t count) {
+bool stream(const uint8_t *pcm, size_t count, uint8_t percent = 100) {
   int16_t stereo[frames * 2];
   while (count) {
     size_t n = std::min<size_t>(count, frames);
@@ -120,6 +120,7 @@ bool stream(const uint8_t *pcm, size_t count) {
       if (pcm) {
         memcpy(&sample, pcm, sizeof(sample));
         pcm += sizeof(sample);
+        sample = scale_sample(sample, percent);
       }
       stereo[2 * i] = stereo[2 * i + 1] = sample;
     }
@@ -134,16 +135,19 @@ bool stream(const uint8_t *pcm, size_t count) {
 }
 } // namespace
 
-bool play_chime(i2c_master_bus_handle_t bus) {
+bool play_chime(i2c_master_bus_handle_t bus, uint8_t percent) {
+  if (!percent)
+    return false;
   if (!bus || gpio_set_level(amp, 1) != ESP_OK ||
       gpio_set_direction(amp, GPIO_MODE_OUTPUT) != ESP_OK ||
       initBus(bus) != ESP_OK || i2s_channel_enable(tx) != ESP_OK)
     return false;
   // Warm up the DAC with silence and drain DMA before cutting the amplifier.
-  const bool ok =
-      initCodec() == ESP_OK && stream(nullptr, rate / 5) &&
-      gpio_set_level(amp, 0) == ESP_OK && stream(nullptr, rate / 10) &&
-      stream(pcmStart, (pcmEnd - pcmStart) / 2) && stream(nullptr, rate / 5);
+  const bool ok = initCodec() == ESP_OK && stream(nullptr, rate / 5) &&
+                  gpio_set_level(amp, 0) == ESP_OK &&
+                  stream(nullptr, rate / 10) &&
+                  stream(pcmStart, (pcmEnd - pcmStart) / 2, percent) &&
+                  stream(nullptr, rate / 5);
   const auto off = gpio_set_level(amp, 1);
   const auto stop = i2s_channel_disable(tx);
   return ok && off == ESP_OK && stop == ESP_OK;
