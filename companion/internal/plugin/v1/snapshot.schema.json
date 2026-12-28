@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "emerald quota snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source", "observedAt", "primary", "secondary"],
+  "properties": {
+    "version": {"const": 1},
+    "source": {"enum": ["ok", "unavailable"]},
+    "observedAt": {"$ref": "#/$defs/positiveOrNull"},
+    "primary": {"$ref": "#/$defs/window"},
+    "secondary": {"$ref": "#/$defs/window"},
+    "extra": {"type": "array", "items": {"$ref": "#/$defs/namedWindow"}}
+  },
+  "if": {"properties": {"source": {"const": "ok"}}},
+  "then": {"properties": {"observedAt": {"type": "integer"}}},
+  "$defs": {
+    "positiveOrNull": {"type": ["integer", "null"], "minimum": 1, "maximum": 9223372036854775807},
+    "reading": {
+      "type": "object",
+      "required": ["usedPercent", "windowDurationMins", "resetsAt"],
+      "properties": {
+        "usedPercent": {"type": "number", "minimum": 0, "maximum": 100},
+        "windowDurationMins": {"$ref": "#/$defs/positiveOrNull"},
+        "resetsAt": {"$ref": "#/$defs/positiveOrNull"}
+      }
+    },
+    "window": {
+      "anyOf": [{"type": "null"}, {"$ref": "#/$defs/reading"}],
+      "unevaluatedProperties": false
+    },
+    "namedWindow": {
+      "allOf": [{"$ref": "#/$defs/reading"}],
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"type": "string", "pattern": "\\S"},
+        "label": {"type": "string", "pattern": "\\S"}
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}
